@@ -1,0 +1,80 @@
+{
+ "gpu": "NVIDIA B200",
+ "T": 8192,
+ "k_raw": 512,
+ "Nr": 2183,
+ "Nc": 0,
+ "pairs": 15492468,
+ "mean_slots": 1891.17041015625,
+ "fwd_last": {
+  "finite": true,
+  "rel_max": 0.003256527070491528,
+  "rel_rms": 0.0017319491750023644,
+  "mean_dev": 8.150363786876692e-07,
+  "gate": true
+ },
+ "ref_bf16_last": {
+  "finite": true,
+  "rel_max": 0.021921764612382582,
+  "rel_rms": 0.011057856740960118,
+  "mean_dev": 1.649708452591633e-06
+ },
+ "fwd_first": {
+  "finite": true,
+  "rel_max": 0.0033320454966145477,
+  "rel_rms": 0.0017361291413043915,
+  "mean_dev": -3.599157339797573e-08,
+  "gate": true
+ },
+ "ref_bf16_first": {
+  "finite": true,
+  "rel_max": 0.026746225711715747,
+  "rel_rms": 0.009979130041187008,
+  "mean_dev": -6.228156815075624e-08
+ },
+ "ms_prep": 1.0308799743652344,
+ "ms_fwd": 3.482815980911255,
+ "ms_bwd": 13.392607688903809,
+ "ms_step": 17.906303644180298,
+ "peak_extra_gb": 1.3033981323242188,
+ "grad": {
+  "dq": {
+   "finite": true,
+   "rel_max": 0.003166972111417844,
+   "rel_rms": 0.0017126686569533774,
+   "mean_dev": 1.278623797287878e-07
+  },
+  "dk": {
+   "finite": true,
+   "rel_max": 0.00372215433910035,
+   "rel_rms": 0.002378529655331167,
+   "mean_dev": -2.0978736154945207e-06
+  },
+  "dv": {
+   "finite": true,
+   "rel_max": 0.0022785918277882567,
+   "rel_rms": 0.002286348853740412,
+   "mean_dev": -4.661069177579066e-07
+  },
+  "dkc": {
+   "finite": true,
+   "rel_max": 0.0,
+   "rel_rms": 0.0,
+   "mean_dev": 0.0
+  },
+  "dvc": {
+   "finite": true,
+   "rel_max": 0.0,
+   "rel_rms": 0.0,
+   "mean_dev": 0.0
+  },
+  "dbias": {
+   "finite": true,
+   "rel_max": 0.0,
+   "rel_rms": 0.0,
+   "mean_dev": 0.0
+  }
+ },
+ "grad_gate": true,
+ "gate": true
+}

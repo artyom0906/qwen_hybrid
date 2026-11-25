@@ -1,0 +1,7 @@
+numpy
+
+[test]
+pytest
+
+[vllm]
+vllm<0.35,>=0.34

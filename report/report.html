@@ -1,0 +1,329 @@
+<title>Hybrid Flash-Next Report</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* layout: single reading column (max 860px), sticky-free; tables scroll inside their own wrappers */
+:root {
+  --bg: #f7f8fa; --surface: #ffffff; --fg: #1b2330; --muted: #5b6676; --line: #dde2ea;
+  --accent: #0f6e84; --accent-soft: #e3f1f4; --ok: #1f7a4d; --warn: #9a5b00; --bad: #a3322b;
+  --bar: #0f6e84; --bar2: #8aa2b8;
+  --display: "Space Grotesk", "IBM Plex Sans", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12161c; --surface: #1a2029; --fg: #e4e8ee; --muted: #9aa5b4; --line: #2c3542;
+  --accent: #5cc0d6; --accent-soft: #1b3038; --ok: #6fcf9b; --warn: #e2b062; --bad: #ef8f87;
+  --bar: #5cc0d6; --bar2: #56687c; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12161c; --surface: #1a2029; --fg: #e4e8ee; --muted: #9aa5b4; --line: #2c3542;
+  --accent: #5cc0d6; --accent-soft: #1b3038; --ok: #6fcf9b; --warn: #e2b062; --bad: #ef8f87;
+  --bar: #5cc0d6; --bar2: #56687c; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 16px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 40px 80px; }
+main { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+h1 { font-family: var(--display); font-size: 2rem; line-height: 1.15; margin: 0; text-wrap: balance; font-weight: 600; }
+h2 { font-family: var(--display); font-size: 1.35rem; margin: 28px 0 0; padding-top: 22px; border-top: 1px solid var(--line); text-wrap: balance; font-weight: 600; }
+h3 { font-family: var(--display); font-size: 1.05rem; margin: 8px 0 0; font-weight: 600; }
+p, ul, ol { margin: 0; max-width: 70ch; }
+ul, ol { padding-left: 1.25em; display: flex; flex-direction: column; gap: 6px; }
+.meta { color: var(--muted); font-size: 0.92rem; }
+.lead { font-size: 1.08rem; }
+code, .mono { font-family: var(--mono); font-size: 0.88em; }
+code { background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.tw { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { font-weight: 600; color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+td.n, th.n { text-align: right; white-space: nowrap; }
+.note { color: var(--muted); font-size: 0.9rem; }
+.tag { display: inline-block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.03em; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+nav { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; }
+nav ol { columns: 2; column-gap: 32px; display: block; font-size: 0.92rem; max-width: none; }
+nav li { margin-bottom: 4px; break-inside: avoid; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bars { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) 4.5rem; gap: 8px 12px; align-items: center; font-size: 0.92rem; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; }
+.bars .track { height: 14px; background: var(--accent-soft); border-radius: 3px; min-width: 0; }
+.bars .fill { height: 100%; background: var(--bar); border-radius: 3px; }
+.bars .fill.alt { background: var(--bar2); }
+.bars .v { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 0.86rem; }
+@media (max-width: 560px) { nav ol { columns: 1; } .bars { grid-template-columns: minmax(0, 1fr) 4.5rem; } .bars .track { grid-column: 1 / -1; order: 3; } h1 { font-size: 1.6rem; } }
+</style>
+
+<main>
+<header>
+  <p class="meta">Technical report · status as of 24 November 2026 · project <span class="mono">hybrid_fa</span></p>
+  <h1>Hybrid sparse attention for Qwen3.8-Flash-Next at 500k–1M tokens</h1>
+</header>
+
+<p class="lead">The goal is a local agent model with 500 000 to 1 000 000 tokens of context on two RTX 5090 cards, also served as an API. The 12 sparse-attention (QSA) layers of Qwen3.8-Flash-Next are replaced by a hybrid layer that keeps a few selected blocks as raw tokens and the rest as compressed entries, and most of the context is kept outside GPU memory.</p>
+
+<p class="note">All numbers are measured on one B200 (180 GB) unless stated otherwise. Estimates that were not measured are marked as such. Cluster compute used in November up to the 23rd: 173 B200 GPU-hours over 286 jobs. This report extends the PDF report of 19 November; sections 2–5 summarise it.</p>
+
+<nav aria-label="Contents">
+<ol>
+  <li><a href="#summary">Summary</a></li>
+  <li><a href="#model">Model and hybrid layer</a></li>
+  <li><a href="#kernels">Kernels</a></li>
+  <li><a href="#distill">Distillation and quality to 131k</a></li>
+  <li><a href="#degrade">Why retrieval degraded past 262k</a></li>
+  <li><a href="#ft">Tail fine-tuning for length</a></li>
+  <li><a href="#coarse">Two-stage block selection</a></li>
+  <li><a href="#a4">4-bit activations (W4A4)</a></li>
+  <li><a href="#speed">Decode speed</a></li>
+  <li><a href="#ws">Workstation: host-RAM tier and server</a></li>
+  <li><a href="#native5090">Native vLLM on the 5090</a></li>
+  <li><a href="#open">Open issues</a></li>
+  <li><a href="#files">Where things are</a></li>
+</ol>
+</nav>
+
+<h2 id="summary">1. Summary</h2>
+<div class="tw"><table>
+<tr><th>Area</th><th>Result</th><th>Status</th></tr>
+<tr><td>Hybrid layer</td><td>After layer-local distillation the student is within about 0.01 nat of the teacher at every length up to 524 288, trained at 32 768.</td><td><span class="tag ok">works</span></td></tr>
+<tr><td>Length beyond 262 144</td><td>Tail fine-tuning raised exact retrieval at 524 288 from 114 and 109 to 127 and 127 of 128 for the teacher, and from 98 and 103 to 125 and 125 for the hybrid.</td><td><span class="tag ok">fixed</span></td></tr>
+<tr><td>General quality after fine-tuning</td><td>About 0.5 points lower on MMLU, ARC, HellaSwag and GSM8K; Wikitext-2 perplexity improved from 4.48 to 3.92.</td><td><span class="tag warn">small cost</span></td></tr>
+<tr><td>4-bit activations</td><td>The fine-tuning gain survives W4A4. No benchmark difference is significant; next-token loss rises by 0.01–0.025.</td><td><span class="tag ok">no retraining needed</span></td></tr>
+<tr><td>Decode speed on B200</td><td>The hybrid inside vLLM's native model decodes at 101–102 tok/s, against 112 for stock vLLM and 13.5 for the eager plugin.</td><td><span class="tag ok">works</span></td></tr>
+<tr><td>Workstation (2 × RTX 5090)</td><td>The plugin with raw K/V in host RAM holds up to 1 048 576 tokens at 8.6–9.2 tok/s, behind an API key on localhost.</td><td><span class="tag warn">slow</span></td></tr>
+<tr><td>Native vLLM on the 5090</td><td>The hybrid inside vLLM's native model runs on one card at 16.6–17.0 tok/s (15.4 at 524 288 tokens, prefill 264–287 s) and across both cards at 27–30 tok/s (prefill of 524 288 in 180–189 s; 1 040 000 tokens fit, prefill 404 s, about 23.5 tok/s).</td><td><span class="tag ok">works up to 1M on two cards</span></td></tr>
+<tr><td>Two-stage selection</td><td>A learned coarse key with per-layer budgets keeps 124 and 120 of 128 at 524 288, against 125 and 125 for exact selection. In native vLLM prefill behind a switch (off by default): prefill of 524 288 tokens 36.1 → 22.9 s.</td><td><span class="tag warn">optional</span></td></tr>
+</table></div>
+
+<h2 id="model">2. Model and hybrid layer</h2>
+<ul>
+  <li><strong>Model.</strong> 48 layers: 12 QSA layers (indices 3, 7, …, 47) and 36 gated delta-network (GDN) layers. Hidden size 2560 with 4 hyper-connection streams; 512 experts per layer, 10 routed per token.</li>
+  <li><strong>Weights.</strong> Routed experts in packed NVFP4: 63.3 GiB (1.318 GiB per layer). Everything else in bf16: about 10 GiB. N-gram embedding table: 47.7 GiB, kept in host RAM or on disk.</li>
+  <li><strong>QSA.</strong> For each query an indexer scores every block of 4 tokens, and attention runs over the 512 best blocks (2048 tokens).</li>
+  <li><strong>Hybrid layer.</strong> Of the 512 selected blocks the strongest 64 are attended as raw tokens. The other 448 are attended as one compressed key/value each. A window of the last 128 tokens and a 4-token sink are added. A query attends to about 840 entries instead of 2048.</li>
+  <li><strong>MLA latent.</strong> Raw keys and values are stored through a 384-dimensional latent bottleneck (checkpoint <code>runs/distill/lat384_131k</code>).</li>
+  <li><strong>Teacher.</strong> The same layer with 512 raw blocks and no window is plain QSA and serves as the teacher.</li>
+</ul>
+<h3>State of the 12 QSA layers per 1 048 576 tokens</h3>
+<div class="tw"><table>
+<tr><th>Part</th><th class="n">Size</th><th>Where it lives in the tiered design</th></tr>
+<tr><td>Raw keys and values (latent form)</td><td class="n">19.3 GB</td><td>Host RAM; recent tokens on the device</td></tr>
+<tr><td>Compressed keys and values</td><td class="n">6.4 GB</td><td>Device</td></tr>
+<tr><td>Block index keys</td><td class="n">0.8 GB</td><td>Device</td></tr>
+</table></div>
+<p class="note">The workstation plugin currently stores raw K/V as plain bf16 (24 GB per 1 048 576 tokens); see section 10.</p>
+
+<h2 id="kernels">3. Kernels</h2>
+<div class="tw"><table>
+<tr><th>Kernel</th><th>Written in</th><th>Target</th><th>What it does</th><th>Measured</th></tr>
+<tr><td>Generation 1 (<code>kernels/kernel_best.cu</code>)</td><td>CUDA with inline PTX</td><td>B200 (sm_100)</td><td>Hybrid forward</td><td>1.48 ms for 2048 queries at 32 768 tokens; about 9× the bf16 PyTorch reference</td></tr>
+<tr><td>Generation 2 (<code>kernels/nv</code>)</td><td>NVIDIA CuTe DSL</td><td>B200 (sm_100)</td><td>Forward and backward</td><td>Training step of one layer at 32 768: 29 ms, against 88 ms from two stock QSA calls</td></tr>
+<tr><td>Generation 3 (<code>kernels/kernel_v2.cu</code>)</td><td>CUDA with inline PTX, rewritten from the dumped PTX of the CuTe forward</td><td>B200 (sm_100)</td><td>Hybrid and plain QSA forward</td><td>3.74 ms against 5.66 ms for the CuTe forward at 32 768 (−34%); table below</td></tr>
+<tr><td><code>kernels/sm120</code></td><td>CUDA with inline PTX</td><td>RTX 5090 (sm_120)</td><td>Hybrid forward, fused, direct loads into MMA fragments</td><td>Decode 0.057 ms per call (5–84× torch); prefill 4.1–6 million tok/s; mean relative error 1.5e-3 (bf16 floor)</td></tr>
+<tr><td>Fused FP4 MoE (<code>kernels/moe</code>)</td><td>CUDA</td><td>B200, RTX 5090</td><td>Expert step without unpacking weights each token</td><td>Experts 32.0 → 4.9 ms per token on B200 (6.5×)</td></tr>
+<tr><td>Kernels in <code>vllm_native</code></td><td>CUDA, compiled with NVRTC at start</td><td>B200, RTX 5090</td><td>Scoring, exact top-k, list building, single-query attention</td><td>One layer's decode step at 131 072: 311 → 84 µs</td></tr>
+</table></div>
+<h3>PTX rewrite against the CuTe DSL forward on B200, ms per forward of one layer</h3>
+<div class="tw"><table>
+<tr><th class="n">Tokens</th><th class="n">Raw blocks</th><th class="n">CuTe DSL, ms</th><th class="n">PTX rewrite, ms</th><th class="n">Change</th></tr>
+<tr><td class="n">8 192</td><td class="n">64</td><td class="n">1.43</td><td class="n">0.97</td><td class="n">−33%</td></tr>
+<tr><td class="n">32 768</td><td class="n">0</td><td class="n">5.08</td><td class="n">3.26</td><td class="n">−36%</td></tr>
+<tr><td class="n">32 768</td><td class="n">64</td><td class="n">5.66</td><td class="n">3.74</td><td class="n">−34%</td></tr>
+<tr><td class="n">32 768</td><td class="n">256</td><td class="n">8.46</td><td class="n">6.48</td><td class="n">−23%</td></tr>
+<tr><td class="n">32 768</td><td class="n">512 (plain QSA)*</td><td class="n">14.85</td><td class="n">9.09</td><td class="n">−39%</td></tr>
+<tr><td class="n">131 072</td><td class="n">64</td><td class="n">23.03</td><td class="n">16.59</td><td class="n">−28%</td></tr>
+<tr><td class="n">131 072</td><td class="n">512 (plain QSA)*</td><td class="n">71.64</td><td class="n">41.53</td><td class="n">−42%</td></tr>
+<tr><td class="n">262 144</td><td class="n">64</td><td class="n">47.27</td><td class="n">39.72</td><td class="n">−16%</td></tr>
+<tr><td class="n">524 288</td><td class="n">64</td><td class="n">103.78</td><td class="n">93.20</td><td class="n">−10%</td></tr>
+</table></div>
+<p>Same process, same data and index lists; outputs agree with the CuTe kernel to 6e-5 for the hybrid and 6e-4 for plain QSA. The gain shrinks at long context. The rewrite is forward only.</p>
+<p class="note">* In the plain QSA rows the CuTe kernel ran its bitmap path, not its list path. On the list path that vLLM uses, CuTe takes about 48 ms per layer at 131 072 against about 50 ms for the PTX rewrite, so there is no gain for plain QSA.</p>
+<h3>PTX rewrite inside native vLLM (B200, real model, same job)</h3>
+<div class="tw"><table>
+<tr><th>Configuration</th><th class="n">Context</th><th class="n">Prefill CuTe, s</th><th class="n">Prefill PTX, s</th><th class="n">Decode CuTe, tok/s</th><th class="n">Decode PTX, tok/s</th></tr>
+<tr><td>Hybrid</td><td class="n">4 096</td><td class="n">0.133</td><td class="n">0.131</td><td class="n">94.3</td><td class="n">94.5</td></tr>
+<tr><td>Hybrid</td><td class="n">131 072</td><td class="n">5.163</td><td class="n">5.097</td><td class="n">92.3</td><td class="n">92.4</td></tr>
+<tr><td>Hybrid</td><td class="n">524 288</td><td class="n">36.30</td><td class="n">36.04</td><td class="n">86.7</td><td class="n">86.9</td></tr>
+<tr><td>Plain QSA</td><td class="n">131 072</td><td class="n">5.355</td><td class="n">5.387</td><td class="n">97.5</td><td class="n">97.6</td></tr>
+<tr><td>Plain QSA</td><td class="n">524 288</td><td class="n">37.11</td><td class="n">37.17</td><td class="n">92.4</td><td class="n">89.9</td></tr>
+</table></div>
+<p>End to end the gain is about 1% of prefill for the hybrid and none for plain QSA. The attention kernel is about 5% of hybrid prefill time at 131 072 (0.275 s of 5.16 s, 0.212 s with PTX); block selection takes about 1.9 s (37%). Single-query decode launches stay on the CuTe kernel, which is 3–5 µs faster per launch. With the same output precision the two kernels give identical logprobs and greedy tokens in the engine, for single requests and for two requests in one batch.</p>
+<p class="note">The 89.9 tok/s for plain QSA at 524 288 is a measurement artefact of a single unrepeated request. Measured from step timestamps over 1024 decode steps, decode is 92.7–92.8 tok/s after either kernel's prefill.</p>
+<ul>
+  <li><strong>Which kernel each result uses.</strong> Training, distillation and the B200 evaluations and vLLM runs in this report use the CuTe DSL kernels of generation 2 unless stated. The PTX rewrite is available in the native vLLM integration as <code>HFA_KERNEL=ptx</code>. Every RTX 5090 result uses the PTX kernel in <code>kernels/sm120</code>; the CuTe DSL kernels target Blackwell data-centre cards and do not run there.</li>
+  <li><strong>Instructions available on sm_120.</strong> <code>mbarrier</code>, bulk async copies and TMA work; <code>tcgen05</code> does not. The sm_120 kernel uses <code>mma.sync</code>.</li>
+</ul>
+
+<h2 id="distill">4. Distillation and quality to 131 072 tokens</h2>
+<ul>
+  <li><strong>Method.</strong> One teacher forward records the input and output of each QSA module. Each student layer learns to reproduce the teacher's output on the teacher's input. 10<sup>8</sup> tokens at 32 768, 4 B200 cards, about 85 minutes.</li>
+  <li><strong>Result.</strong> Whole-model KL to the teacher 0.0187 → 0.0101; next-token loss 1.7772 (teacher) against 1.7786 (student).</li>
+  <li><strong>Retrieval</strong> of 64 access codes hidden in unrelated text: 100% for the teacher and 99.2–99.6% for the student at 32 768 to 131 072.</li>
+  <li><strong>Non-determinism.</strong> The stock GDN kernel is not reproducible in bf16. Feeding it fp32 inputs makes the model bit-identical, at 5–7% time.</li>
+  <li><strong>End-of-turn failure.</strong> On some long code contexts the original model puts large probability on the end-of-turn token mid-file. Teacher and student share it; it is not caused by the hybrid layer.</li>
+</ul>
+
+<h2 id="degrade">5. Why retrieval degraded past 262 144 tokens</h2>
+<p>At 524 288 tokens, twice the declared maximum, next-token loss was unchanged but exact retrieval fell to 89% for the teacher. Three candidate causes were separated.</p>
+<ul>
+  <li><strong>Positions are not the cause.</strong> Shifting positions by 393 216 changes no answer.</li>
+  <li><strong>Attention over the distant prefix</strong> causes most of the loss at 393 216 tokens.</li>
+  <li><strong>GDN recurrent state</strong> adds its own damage at 524 288. It sits entirely in GDN layers 0–15: resetting their state removes the loss, and keeping the long history in those layers alone reproduces it.</li>
+</ul>
+<p>Up to 262 144 tokens nothing is lost. This diagnosis set the target of the fine-tuning.</p>
+
+<h2 id="ft">6. Tail fine-tuning for length</h2>
+<ul>
+  <li><strong>Setup.</strong> A prefix of 491 520 tokens is run once and cached; gradients flow through tails of 32 768 tokens. GDN layers and QSA projections are trained; fp32 master weights. 8 B200 cards, 384 steps, 6 h 31 min.</li>
+  <li><strong>Multi-GPU averaging</strong> behaves: gradient norm 0.27–0.31 against 1–2 on one card.</li>
+</ul>
+<h3>Held-out retrieval at 524 288 tokens, exact answers of 128 (codes / flights)</h3>
+<div class="tw"><table>
+<tr><th>Variant</th><th class="n">Before</th><th class="n">After 384 steps</th></tr>
+<tr><td>Teacher (plain QSA)</td><td class="n">114 / 109</td><td class="n">127 / 127</td></tr>
+<tr><td>Hybrid, exact selection</td><td class="n">98 / 103</td><td class="n">125 / 125</td></tr>
+<tr><td>Hybrid, learned coarse key, budget 8192</td><td class="n">93 / 96</td><td class="n">118 / 114</td></tr>
+<tr><td>Copy of a 2048-token passage, top-1</td><td class="n">99.3%</td><td class="n">100%</td></tr>
+</table></div>
+<p>At 131 072 after fine-tuning every variant answers 128 of 128 (learned key on flights: 126). Book loss for the teacher fell from 1.619 to 1.495 at 524 288, but it fell equally at 131 072 (1.744 → 1.610), so this is a general shift on plain text and not a length effect. Only the retrieval numbers show the length fix.</p>
+<h3>General benchmarks (thinking disabled)</h3>
+<div class="tw"><table>
+<tr><th>Task (items)</th><th class="n">Stock</th><th class="n">Step 64</th><th class="n">Step 384</th></tr>
+<tr><td>MMLU (2000)</td><td class="n">87.45</td><td class="n">87.15</td><td class="n">87.30</td></tr>
+<tr><td>ARC (1172)</td><td class="n">97.53</td><td class="n">96.59</td><td class="n">96.93</td></tr>
+<tr><td>HellaSwag (1000)</td><td class="n">96.3</td><td class="n">95.6</td><td class="n">95.7</td></tr>
+<tr><td>GSM8K (300)</td><td class="n">97.0</td><td class="n">96.0</td><td class="n">95.0</td></tr>
+<tr><td>HumanEval (164)</td><td class="n">92.7</td><td class="n">93.3</td><td class="n">92.1</td></tr>
+<tr><td>Wikitext-2 perplexity</td><td class="n">4.48</td><td class="n">–</td><td class="n">3.92</td></tr>
+</table></div>
+<p>The cost is about 0.5 points. The step-64 checkpoint is not better than step 384, so there is no earlier checkpoint worth keeping. Mixing short chat tasks into a future run is the planned way to recover the loss.</p>
+
+<h2 id="coarse">7. Two-stage block selection</h2>
+<p>Exact selection scores every block for every query, which is O(T²). The two-stage variant first ranks groups of 16 blocks with a learned coarse key, keeps a budget of candidate blocks, then selects exactly among them.</p>
+<div class="tw"><table>
+<tr><th>Coarse key at 524 288, fine-tuned weights</th><th class="n">Codes / flights of 128</th></tr>
+<tr><td>Exact selection (reference)</td><td class="n">125 / 125</td></tr>
+<tr><td>Old key, 1 vector per group, budget 8192</td><td class="n">118 / 114</td></tr>
+<tr><td>Retrained at 262 144</td><td class="n">124 / 117</td></tr>
+<tr><td>Retrained at 524 288</td><td class="n">121 / 118</td></tr>
+<tr><td>Retrained at 524 288, per-layer budgets</td><td class="n">124 / 120</td></tr>
+<tr><td>Old key, 4 vectors per group, per-layer budgets</td><td class="n">124 / 121</td></tr>
+</table></div>
+<ul>
+  <li><strong>Per-layer budgets</strong> (working setting): 16 384 for layers 3, 7, 15, 23; 4096 for layers 27–47; 8192 elsewhere.</li>
+  <li><strong>Diagnosis.</strong> An oracle group key keeps the needle 100% of the time. The learned key loses it in early layers: layer 3 keeps it for 48% of queries, layer 7 for 87%, layer 23 for 92%, layer 15 for 96%; late layers 98–100%.</li>
+  <li><strong>Decision.</strong> Needle retrieval is now a regression test only. Two-stage selection is not in the plugin.</li>
+  <li><strong>Native vLLM (24 November).</strong> Two-stage selection runs in the prefill path of the native integration with <code>HFA_TWO_STAGE=1</code> and <code>HFA_COARSE_CKPT</code> (coarse key retrained at 524 288, per-layer budgets as above); it is off by default and decode steps stay exact. On real activations the native selection equals the research code in every row that is not decided by a tie. Prefill on one B200: 5.10 → 5.09 s at 131 072 (no gain: the budgets keep 12–50% of the blocks) and 36.06 → 22.93 s at 524 288; decode unchanged (87.6 and 87.5 tok/s at 524 288). A 16 384-token prefill chunk near 500k takes 0.77 s instead of 1.70–1.74 s, with block selection down from about 1.3 s to 0.37 s. Retrieval was not re-measured through the engine; the reference numbers of the same setting apply (124 / 120 against 125 / 125).</li>
+</ul>
+
+<h2 id="a4">8. 4-bit activations (W4A4)</h2>
+<p>vLLM runs the routed experts with 4-bit activations as well as 4-bit weights. Our loader used 16-bit activations, and a single expert block then differs from vLLM's by 8–15%. An emulation of vLLM's quantisers (<code>hybrid_attn/a4.py</code>) was written to evaluate the model as it will be served.</p>
+<ul>
+  <li><strong>Fidelity.</strong> Against vLLM's own kernels on real inputs, the emulated expert output is bit-identical in 2 of 6 layers and within 0.4–1% in the others.</li>
+  <li><strong>End-to-end logprob comparison does not discriminate.</strong> Two emulation variants that differ by one rounding step differ from each other as much as either differs from vLLM (mean |Δ logprob| about 0.18). Discrete decisions amplify tiny differences.</li>
+</ul>
+<h3>Retrieval at 524 288, exact answers of 128 (codes / flights)</h3>
+<div class="tw"><table>
+<tr><th>Variant</th><th class="n">Stock W4A16</th><th class="n">Stock W4A4</th><th class="n">Fine-tuned W4A16</th><th class="n">Fine-tuned W4A4</th></tr>
+<tr><td>Teacher</td><td class="n">114 / 109</td><td class="n">112 / 114</td><td class="n">127 / 127</td><td class="n">127 / 128</td></tr>
+<tr><td>Hybrid, exact selection</td><td class="n">98 / 103</td><td class="n">105 / 99</td><td class="n">125 / 125</td><td class="n">125 / 124</td></tr>
+<tr><td>Hybrid, learned key, layer budgets</td><td class="n">–</td><td class="n">102 / 104</td><td class="n">124 / 120</td><td class="n">123 / 117</td></tr>
+<tr><td>Book loss, teacher</td><td class="n">1.619</td><td class="n">1.647</td><td class="n">1.495</td><td class="n">1.520</td></tr>
+</table></div>
+<h3>General benchmarks under W4A4</h3>
+<div class="tw"><table>
+<tr><th>Task (items)</th><th class="n">Stock</th><th class="n">Stock W4A4</th><th class="n">Fine-tuned</th><th class="n">Fine-tuned W4A4</th></tr>
+<tr><td>MMLU (2000)</td><td class="n">87.45</td><td class="n">87.15</td><td class="n">87.30</td><td class="n">86.65</td></tr>
+<tr><td>ARC (1172)</td><td class="n">97.53</td><td class="n">97.18</td><td class="n">96.93</td><td class="n">96.93</td></tr>
+<tr><td>HellaSwag (1000)</td><td class="n">96.30</td><td class="n">96.20</td><td class="n">95.70</td><td class="n">96.00</td></tr>
+<tr><td>GSM8K (300)</td><td class="n">97.00</td><td class="n">96.00</td><td class="n">95.00</td><td class="n">95.67</td></tr>
+<tr><td>HumanEval (164)</td><td class="n">92.68</td><td class="n">93.29</td><td class="n">92.07</td><td class="n">93.90</td></tr>
+<tr><td>Wikitext-2 loss</td><td class="n">1.4992</td><td class="n">1.5083</td><td class="n">1.3666</td><td class="n">1.3771</td></tr>
+</table></div>
+<p>No accuracy difference is significant on paired items; the closest is fine-tuned MMLU at −0.65 ± 0.34 points (p = 0.08). The Wikitext loss cost of about 0.01 is real and the same for both weight sets. Under W4A4, cached generation and an uncached forward agree on the top token 97.6–98.9% of the time, against 100% under W4A16.</p>
+
+<h2 id="speed">9. Decode speed</h2>
+<p>The first step-by-step decoder ran at 14 tok/s on B200. A profile showed 6–7 thousand small GPU operations per token: experts 42% (weights unpacked every step), GDN 20%, QSA 19%, hyper-connections 15%. Stock native vLLM runs the same model at about 110 tok/s using CUDA graphs and fused kernels.</p>
+<p>Two routes were taken. The fused expert kernel cut the expert step 6.5×, but the whole step stayed host-bound (73.5 → 62.6 ms). The second route keeps vLLM's native model and swaps only the attention: our attention with its own per-request cache runs at a cut in the decode CUDA graph, while experts, GDN and hyper-connections stay inside the graph.</p>
+<h3>Decode on B200, short prompt, tok/s</h3>
+<div class="bars" role="img" aria-label="Decode speed in tokens per second on one B200 for a short prompt">
+  <div>Stock native vLLM</div><div class="track"><div class="fill alt" style="width:100%"></div></div><div class="v">112.0</div>
+  <div>Ours in native vLLM, plain QSA</div><div class="track"><div class="fill" style="width:97.9%"></div></div><div class="v">109.6</div>
+  <div>Ours in native vLLM, hybrid</div><div class="track"><div class="fill" style="width:90.4%"></div></div><div class="v">101.2</div>
+  <div>Eager plugin, hybrid</div><div class="track"><div class="fill" style="width:12.1%"></div></div><div class="v">13.5</div>
+</div>
+<div class="tw"><table>
+<tr><th>Configuration</th><th class="n">Decode at 4096, tok/s</th><th class="n">At 131 072, tok/s</th><th class="n">At 524 288, tok/s</th><th class="n">Prefill 131 072, s</th><th class="n">Prefill 524 288, s</th></tr>
+<tr><td>Stock native vLLM</td><td class="n">108.4</td><td class="n">107.1</td><td class="n">not run</td><td class="n">3.7</td><td class="n">–</td></tr>
+<tr><td>Ours, plain QSA</td><td class="n">100.1</td><td class="n">97.9</td><td class="n">91.5</td><td class="n">5.4</td><td class="n">37.1</td></tr>
+<tr><td>Ours, hybrid, all on device</td><td class="n">94.2</td><td class="n">92.2</td><td class="n">87.2</td><td class="n">5.2</td><td class="n">36.3</td></tr>
+<tr><td>Ours, hybrid, raw K/V in host RAM</td><td class="n">94.5</td><td class="n">73.3</td><td class="n">70.1</td><td class="n">6.4</td><td class="n">47.3</td></tr>
+<tr><td>Eager plugin, hybrid</td><td class="n">–</td><td class="n">13</td><td class="n">13</td><td class="n">21</td><td class="n">97</td></tr>
+</table></div>
+<ul>
+  <li><strong>The graph cut costs about 0.5 ms per token.</strong> Most of the early loss came from small torch operations, replaced by a handful of CUDA kernels compiled at start.</li>
+  <li><strong>Correctness.</strong> On a small unquantised model, greedy output is identical across transformers, stock vLLM and ours; mean |Δ logprob| is 0.0005. On the real model, ours against stock sits at the noise floor: stock vLLM differs from itself between runs by the same amount once block selection is active.</li>
+  <li><strong>Host tier.</strong> Bitwise equal to the all-on-device path up to 524 288. Device memory for the cache falls from 15.9 to 4.4 GB at 524 288, for about 20% of decode speed.</li>
+  <li><strong>Not ported from the plugin:</strong> context reuse between requests, rewind marks, disk snapshots. vLLM's prefix caching must be off. Batches above one request work but are not tuned.</li>
+</ul>
+
+<h2 id="ws">10. Workstation: host-RAM tier and server</h2>
+<p>The plugin (<code>vllm_plugin/</code>) runs the hybrid as a custom vLLM model in eager mode. On the workstation, raw K/V of the context live in host RAM; compressed entries, index keys, GDN state and the last 4096 tokens stay on the cards. About 28 of the 48 expert layers are also served from host RAM.</p>
+<div class="tw"><table>
+<tr><th class="n">Tokens</th><th class="n">Prefill, s</th><th class="n">Decode, tok/s</th><th class="n">Raw K/V in host RAM, GB</th><th class="n">State on device, GB</th><th class="n">Host RAM left, GB</th></tr>
+<tr><td class="n">131 072</td><td class="n">156</td><td class="n">9.19</td><td class="n">3.0</td><td class="n">1.22</td><td class="n">27.9</td></tr>
+<tr><td class="n">262 144</td><td class="n">326</td><td class="n">9.17</td><td class="n">6.0</td><td class="n">2.16</td><td class="n">25.4</td></tr>
+<tr><td class="n">524 288</td><td class="n">872</td><td class="n">8.81</td><td class="n">12.0</td><td class="n">4.03</td><td class="n">18.8</td></tr>
+<tr><td class="n">1 048 576</td><td class="n">2254</td><td class="n">8.55</td><td class="n">24.0</td><td class="n">7.78</td><td class="n">6.95</td></tr>
+</table></div>
+<ul>
+  <li><strong>500k fits comfortably; 1M fits only on an otherwise empty machine</strong> (7 GB of host RAM and under 0.3 GB per card to spare).</li>
+  <li><strong>The tier does not change the output:</strong> hidden states are bitwise equal to the all-on-device path at 32 768, and speed is the same.</li>
+  <li><strong>Server.</strong> <code>API_KEY=… ./serve_workstation.sh [port]</code> binds 127.0.0.1 only. Without a valid key every endpoint returns 401. The Anthropic-style <code>/v1/messages</code> endpoint works, with the key as a Bearer token only.</li>
+  <li><strong>Reference.</strong> DeepSeek's open engine (DeepInfer, released 20 October 2026) ships without its KV cache system; the deployment Q&amp;A in its repository describes the production design: paged block KV on a dedicated SSD cluster, sliding-window KV in host memory, only in-flight KV on the GPU, and the window rebuilt by replaying the last 128 tokens instead of being stored. vLLM's host offload for sparse MLA uses the same ideas adopted here: host pool as source of truth, newest pages resident on the GPU, union-and-renumber staging for prefill.</li>
+</ul>
+<p class="note">On B200 the same plugin measured: prefill 2.5 s, 21 s and 97 s at 4096, 131 072 and 524 288; decode 13.1–13.3 tok/s; context reuse makes the next turn take 4.2 s instead of 31 s.</p>
+
+<h2 id="native5090">11. Native vLLM on the 5090</h2>
+<p>The 100 tok/s of section 9 need the whole model on one card. On a 32 GB card most expert weights must stay in host RAM and be read every step.</p>
+<ul>
+  <li><strong>Code reading:</strong> vLLM has sm_120 paths for the W4A4 expert kernel and for QSA; GDN, hyper-connections and the fast GEMMs have fallbacks. vLLM can keep experts in page-locked host memory and the n-gram table on disk.</li>
+  <li><strong>Emulated on B200</strong> with 54 GiB of experts in host RAM and our hybrid with the host tier: 24.8 tok/s on a short prompt, 18.6 at 131 072, prefill of 131 072 in 60 s, peak 24.8 GiB on the card.</li>
+  <li><strong>Link speeds on the workstation:</strong> card 0 sits on PCIe 5 x16 at 35 GiB/s. Card 1 sits behind a PCIe 3 x1 port at 0.8 GiB/s, so it can only hold weights that stay resident.</li>
+  <li><strong>Estimate made before the first run:</strong> 15–22 tok/s on one 5090, about twice the plugin.</li>
+  <li><strong>Measured on 24 November, real model, card 0, 54 GiB of experts in host RAM</strong> (decode in tok/s, prefill in s): stock vLLM 16.9 short prompt, 16.8 at 4096, prefill 2.7. Hybrid with raw K/V in host RAM: 16.6–17.0 short prompt; 16.4–16.7 at 4096 (prefill 2.7); 15.6–15.7 at 131 072 (prefill 54–57); 15.35 at 524 288 (prefill 264–287). The plugin on both cards measured 9.2 and 8.8 tok/s with prefill 156 s and 872 s at the two long lengths.</li>
+  <li><strong>Memory at 524 288:</strong> the card sits at 29.2 GB with two samples at 31.1 and 32.1 of 32.6 GB; hybrid state on the card is 4.5 GB, raw K/V in host RAM 12.7 GB, lowest free host RAM 11.1 GB. 1 048 576 tokens will not fit on one card in this layout.</li>
+  <li><strong>Three fixes were needed.</strong> The sm_120 kernel launched on the default CUDA stream while vLLM runs the model on another stream here, which crashed at start with an illegal memory access; it now launches on torch's current stream. vLLM's cache reservation was cut to 0.5 GiB and selection chunks halved to fit the card. PyTorch's pinned allocator rounds each stacked expert tensor (0.78 and 0.39 GiB) up to a power of two, so 54 GiB of experts took 68.7 GB of host RAM; packing them into 2 GiB pinned arenas (<code>HFA_PIN_ARENA=1</code>) brings this to 56.2 GB.</li>
+  <li><strong>Measured on card 0 with a small unquantised model:</strong> vLLM's native model builds, captures its CUDA graphs and generates on sm_120, and our attention runs inside it with the sm_120 kernel. Greedy output is identical across transformers, stock vLLM and ours; mean |Δ logprob| is 0.0005.</li>
+  <li><strong>Two-stage selection on the 5090</strong> (one card, 524 288): prefill 264.2 → 245.7 s, decode unchanged at 15.3 tok/s. The gain is 7% against 36% on B200, because prefill on this card is dominated by expert reads from host RAM, not by selection.</li>
+  <li><strong>Both cards (24 November).</strong> vLLM's pipeline parallelism puts the first 32–34 layers on card 0 and the rest on card 1. Card 1 sits on the slow link, so all of its weights stay resident (<code>HFA_OFFLOAD_GB_BY_RANK=32,0</code>, <code>VLLM_PP_LAYER_PARTITION=34,14</code>); only hidden states cross the link. Experts in host RAM fall from 54 to 29–32 GiB. Decode on a short prompt: 27.2–30.3 tok/s against 16.6–17.0 on one card; 26.9 at 4096. Prefill: 1.7 s at 4096, 36–38 s at 131 072, 180–189 s at 524 288. Decode at the long lengths is only estimated from request times (about 24–25 tok/s); the step-timestamp measurement does not work across worker processes yet. At 524 288 the cards hold 30.1 and 29.5 GB and the lowest free host RAM was 27.7 GB.</li>
+  <li><strong>1 040 000 tokens on both cards</strong> with two-stage selection and 36 GiB of experts in host RAM: prefill 403–404 s, decode about 23.5 tok/s (from request times; the two prefill timings agree within 0.7 s). Peaks: 28.9 and 31.1 of 32.6 GB on the cards, lowest free host RAM 9.9 GB. Exact selection was not run at this length. The plugin needed 2254 s of prefill and decoded at 8.55 tok/s.</li>
+  <li><strong>Server on the native path.</strong> <code>API_KEY=… vllm_native/serve_workstation.sh [port]</code> binds 127.0.0.1 and is ready 115 s after start. Requests without a key or with a wrong key get 401; chat completions and the Anthropic-style <code>/v1/messages</code> endpoint answer with the key as a Bearer token. Thinking text still arrives inside the answer.</li>
+  <li><strong>Still unverified on the 5090:</strong> output equality against the B200 runs, exact selection at 1 040 000 tokens, and the HTTP server in the two-card layout.</li>
+</ul>
+
+<h2 id="open">12. Open issues</h2>
+<ul>
+  <li>Native vLLM on the 5090: one card has no headroom at 524 288; the two-card layout has run through the benchmark script only, and its long-context decode speed is an estimate.</li>
+  <li>The fused expert kernel and the expert cache are not integrated into the plugin, which is why it stays at 9 tok/s.</li>
+  <li>The native integration lacks context reuse between requests, rewind marks and disk snapshots.</li>
+  <li>Two-stage selection is in native prefill only, off by default; decode steps and the plugin use exact selection.</li>
+  <li>About 0.5 points of general-benchmark loss from the fine-tuning are not recovered.</li>
+  <li>The end-of-turn failure of the original model on some long code contexts remains.</li>
+  <li>No reasoning parser is configured on the server: thinking text arrives inside the answer.</li>
+</ul>
+
+<h2 id="files">13. Where things are</h2>
+<div class="tw"><table>
+<tr><th>Path</th><th>Content</th></tr>
+<tr><td><code>hybrid_attn/</code></td><td>Hybrid layer, chunked forward, tail fine-tuning support, <code>fast_moe.py</code>, <code>a4.py</code></td></tr>
+<tr><td><code>kernels/nv</code>, <code>kernels/sm120</code>, <code>kernels/moe</code></td><td>B200 CuTe kernels, RTX 5090 kernel, fused FP4 expert kernel</td></tr>
+<tr><td><code>experiments/</code></td><td><code>hybrid_eval.py</code>, <code>train_coarse.py</code>, <code>coarse_diag_report.py</code>, <code>decode_profile.py</code>, <code>bench_eval.py</code>, <code>a4_*.py</code></td></tr>
+<tr><td><code>runs/distill/lat384_131k</code></td><td>Student with MLA latent 384</td></tr>
+<tr><td><code>runs/ft/run0</code></td><td>Tail fine-tuning, <code>ckpt.pt</code> (step 384) and <code>ckpt_a.pt</code> (step 64)</td></tr>
+<tr><td><code>runs/coarse/</code></td><td>Coarse keys: <code>c2_262k</code>, <code>c2_524k</code></td></tr>
+<tr><td><code>runs/long/</code>, <code>runs/bench/</code></td><td>Long-context evaluations and general benchmarks, including W4A4 (on the cluster)</td></tr>
+<tr><td><code>vllm_plugin/</code></td><td>Eager vLLM plugin, host-RAM tier, <code>serve_workstation.sh</code></td></tr>
+<tr><td><code>vllm_native/</code></td><td>Native vLLM integration: <code>hfa_native/</code>, tests, benchmarks, job scripts</td></tr>
+<tr><td><code>report/</code></td><td>This page and the PDF report of 19 November</td></tr>
+</table></div>
+</main>

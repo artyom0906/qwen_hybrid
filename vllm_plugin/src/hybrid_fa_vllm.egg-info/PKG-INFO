@@ -1,0 +1,12 @@
+Metadata-Version: 2.4
+Name: hybrid-fa-vllm
+Version: 0.1.0
+Summary: vLLM plugin: Qwen3.8-Flash-Next with hybrid sparse attention (raw + compressed blocks) and a persistent long-context cache
+Author: hybrid_fa developers
+License: Apache-2.0
+Requires-Python: >=3.11
+Requires-Dist: numpy
+Provides-Extra: vllm
+Requires-Dist: vllm<0.35,>=0.34; extra == "vllm"
+Provides-Extra: test
+Requires-Dist: pytest; extra == "test"

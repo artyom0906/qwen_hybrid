@@ -1,0 +1,431 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\newcommand{\file}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\imend}{\texttt{<|im\_end|>}}
+\title{Hybrid QSA\,+\,CSA attention for Qwen3.8-Flash-Next:\\ work done and findings}
+\author{Project \texttt{hybrid\_fa}}
+\date{19 November 2026}
+\begin{document}
+\maketitle
+
+\section{Summary}
+
+The goal is a local agent model with about one million tokens of context on a pair of RTX~5090 cards. The
+route taken is to replace the 12 sparse-attention (QSA) layers of Qwen3.8-Flash-Next with a hybrid layer that
+keeps a few selected blocks as raw tokens and the rest as compressed entries, and to keep most of the context
+outside GPU memory.
+
+\begin{itemize}
+\item \textbf{The hybrid layer works.} After layer-local self-distillation on $10^8$ tokens the student matches
+  the teacher to within about 0.01 nat of next-token loss at every length tested, up to 524\,288 tokens, although
+  it was trained at 32\,768.
+\item \textbf{The kernels exist for B200.} Forward and backward on NVIDIA's CuTe DSL: one training step of a
+  layer at 32\,768 tokens takes 29\,ms, against 88\,ms for the starting point built from two stock QSA calls.
+\item \textbf{The context can be tiered.} With the block index kept in memory (0.8\,GB per million tokens) and
+  only recently used raw keys and values on the GPU, a million tokens of context cost about 8.5\,GB of VRAM.
+\item \textbf{The model runs at 524\,288 tokens}, twice its declared maximum, with no loss of next-token quality.
+\item \textbf{Retrieval degrades once the context exceeds the declared 262\,144 tokens.} Two causes were
+  separated (Section~\ref{sec:gdn}): the attention selecting blocks of the distant prefix, and the recurrent
+  state of the GDN layers in the first third of the model (layers 0--15). Positions and the hybrid layer are
+  not involved. This is the main open problem and the reason for the planned fine-tuning.
+\item \textbf{Experts can be cached dynamically.} A static split of the 63\,GB of experts between GPU and RAM
+  does not work, a cache keyed on recent use does.
+\end{itemize}
+
+Everything below is measured on one B200 (180\,GB) unless stated otherwise. Estimates that were not measured
+are marked as such.
+
+\section{Model and design}
+
+\paragraph{Model.} Qwen3.8-Flash-Next has 48 layers: 12 QSA layers (indices 3, 7, \dots, 47) and 36 gated
+delta-network (GDN) layers. Hidden size 2560 with 4 hyper-connection streams; 24 heads over 2 key/value heads of
+dimension 256; 512 experts per layer with 10 routed per token; an n-gram embedding table.
+The weights are:
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+part & parameters & size \\
+\midrule
+routed experts, packed NVFP4 & $\approx$121\,B & 63.3\,GB \\
+everything else, bf16 & 4.9\,B & 9.2\,GB \\
+n-gram table (host RAM) & & 47.7\,GB \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{QSA.} For each query an indexer scores every block of 4 tokens,
+$s = \sum_h \mathrm{relu}(q_h \cdot k_b)/\sqrt d$ with 4 index heads of 128 dimensions and one pooled key per
+block, and the attention runs over the 512 best blocks (2048 tokens). One selection is shared by all heads.
+
+\paragraph{Hybrid layer.} Of the 512 selected blocks the strongest $k_\mathrm{raw}=64$ are attended as raw
+tokens; the other 448 are attended as one compressed key/value each (a learned softmax-weighted pooling of the
+block, initialised as the mean) with a per-head bias. A window of the last 128 tokens and a 4-token sink are
+added. One softmax covers everything. $Q/K/V/O$ and the indexer are those of the original layer.
+With $k_\mathrm{raw}=512$ and no window the layer is plain QSA; that configuration is the teacher.
+A query attends to about 840 entries instead of 2048.
+
+\paragraph{Per-token state of the 12 QSA layers.}
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+ & per token & per $10^6$ tokens \\
+\midrule
+raw keys and values & 24.6\,KB & 24.6\,GB \\
+compressed keys and values & 6.1\,KB & 6.1\,GB \\
+index key & 0.77\,KB & 0.8\,GB \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Kernels}
+
+\paragraph{Generation 1: own CUDA/PTX forward} (\file{kernels/kernel_best.cu}). Written by an automated
+optimisation loop (12 logged iterations, 7 kept). For 2048 queries at $k_\mathrm{raw}=64$ on B200: 1.43\,ms at
+$T=8192$ and 1.48\,ms at $T=32\,768$, relative RMS error $1.8\times10^{-3}$ against fp64, mean deviation below
+$4.1\times10^{-7}$. The first plain CUDA version took 56\,ms and the bf16 PyTorch reference 13.2\,ms, so the
+final kernel is about 9 times faster than PyTorch. Forward only.
+
+\paragraph{Generation 2: NVIDIA CuTe DSL, forward and backward} (\file{kernels/nv/hybrid.py},
+\file{kernels/nv/hqsa/}). A private fork of the QSA operator of cudnn-frontend 1.32.3, extended to rows that
+mix raw and compressed slots. Four loop iterations, all kept.
+
+\begin{center}
+\begin{tabular}{rrrrrr}
+\toprule
+$T$ & prepare & forward & backward & step & extra memory \\
+\midrule
+8\,192 & 0.07\,ms & 1.42\,ms & 5.34\,ms & 6.83\,ms & 0.6\,GB \\
+32\,768 & 0.25\,ms & 5.65\,ms & 23.19\,ms & 29.09\,ms & 2.6\,GB \\
+131\,072 & 0.92\,ms & 22.92\,ms & 150.65\,ms & 174.49\,ms & 10.4\,GB \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+For comparison, the stock QSA kernel (512 raw blocks) takes 14.2\,ms forward and 59.3\,ms backward at
+$T=32\,768$. Forward error is $1.7\times10^{-3}$; the six gradients agree with fp64 autograd to
+$1.7$--$2.4\times10^{-3}$ (gate $5\times10^{-3}$).
+Open: the backward is 80\,\% of the step and is 1.6 times slower per query at 131\,072 (cause not measured;
+gradients not checked at that length). A comparison with dense flash attention was not made.
+
+\paragraph{Whole model.} The stock transformers forward runs at 327 tokens/s at $T=32\,768$; with the kernels
+the teacher and the student both run at about 7\,200 tokens/s.
+
+\section{Viability checks before the large model}
+
+\begin{itemize}
+\item \textbf{Small model} (4 attention layers swapped, 2000 steps of self-distillation, validation loss; the
+  teacher scores 2.0634): $k_\mathrm{raw}=0$ reaches 2.134, $k_\mathrm{raw}=8$ 2.071, $k_\mathrm{raw}=16$ 2.068,
+  $k_\mathrm{raw}=64$ 2.066. A few raw blocks close most of the gap; pure compression does not.
+\item \textbf{Real model without training} (KL to the stock model, 512 blocks): 0.0037 at
+  $k_\mathrm{raw}=512$, 0.0074 at 64, 0.0186 at 8, 0.092 at 0. Compressing the non-raw blocks is better than
+  dropping them at every setting (0.0074 against 0.0084 at 64).
+\end{itemize}
+
+\section{Layer-local distillation}
+
+One teacher forward records the input and output of each QSA module; each student layer is trained to
+reproduce the teacher's output on the teacher's input (relative squared error). Nothing else in the model is
+touched. Run \file{runs/distill/d0p1B}: $10^8$ tokens, $T=32\,768$, 4 B200 cards, about 21\,600 tokens/s,
+about 85 minutes in total.
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+ & before & after \\
+\midrule
+mean relative error per layer & 0.0103 & 0.0032 \\
+KL(teacher $\|$ student), whole model & 0.0187 & 0.0101 \\
+top-1 agreement & 0.946 & 0.957 \\
+next-token loss, teacher / student & 1.7755 / 1.7826 & 1.7772 / 1.7786 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The KL was already 0.0108 after 100 steps and flat afterwards: the remaining difference is not removed by
+more of the same training.
+
+\section{Evaluation up to 131\,072 tokens}
+
+\begin{itemize}
+\item \textbf{Key--value retrieval} (64 lines ``the access code for \emph{name} is \emph{6 digits}'' in
+  unrelated text, asked again at the end): exact match at 32\,768 / 65\,536 / 131\,072 is 1.000 for the teacher
+  and 0.996 / 0.992 / 0.996 for the student.
+\item \textbf{Copying} a 2048-token passage: loss on the second occurrence below 0.001 for all variants.
+\item \textbf{Continuous book:} student loss within 0.01 of the teacher in every quarter of the context; KL to
+  the teacher 0.026--0.038.
+\item \textbf{Code} (completing the project's own kernel files with the repository as context): at 32\,768 the
+  student is within 0.006 of the teacher on every file. At 131\,072 the results were erratic for all variants,
+  which led to the next section.
+\end{itemize}
+
+\section{Non-determinism and the end-of-turn failure}
+
+\paragraph{Non-determinism.} Two identical bf16 forwards of the stock model differ by about 9--10\,\% in the
+final hidden state. The only non-reproducible module is the GDN kernel of the \texttt{fla} library
+(\texttt{chunk\_gated\_delta\_rule}, its output step). Feeding it fp32 inputs makes the whole model bit-identical
+at 32\,768 and 131\,072 for teacher and student, at a cost of 5--7\,\% time and 12\,GB of peak memory.
+All later experiments use this. It is not yet wired into the loader or the distillation script.
+
+\paragraph{End-of-turn failure.} For some contexts the model puts large probability on \imend{} in the middle
+of a code file. In a sweep of 45 filler offsets at 131\,072 tokens the teacher's loss has median 0.078 and
+maximum 1.49; 5 offsets fail. Changing the first 4 tokens of the context removes a failure. The failure is
+deterministic in fp32, persists with the PyTorch delta rule, and is shared by teacher and student. It is a
+property of the original model on such contexts, not of the hybrid layer.
+
+\section{Cost of selection and attempts to make it incremental}
+
+\paragraph{Asymptotics.} The attention is $O(T)$: a fixed number of entries per query. The selection is
+$O(T^2)$, since every query scores every earlier block: 0.15\,s at 8\,192 and 0.86\,s at 32\,768 over the 12
+layers. Each query can therefore reach the whole context.
+
+\paragraph{Selection drift.} Adjacent queries share 53--62\,\% of their 512 blocks; 93\,\% of the top 64 of the
+next query lie inside the previous top 512 (80\,\% on code).
+
+\paragraph{Restricting selection to a slowly changing pool does not work.} Periodic refresh or incremental
+update of a candidate pool raised the loss on code from 0.121 to between 0.23 and 1.06. The selection must
+stay exact over the whole context.
+
+\section{Tiered context: index in memory, payload elsewhere}
+
+The index (one key per block) stays in fast memory and is scored exactly, so the model always knows which
+blocks it wants; only the raw keys and values are tiered. A block's raw data is ``hot'' if it was selected
+recently; a selected block that is cold is attended through its compressed entry instead, and becomes hot
+16--32 tokens later.
+
+\begin{itemize}
+\item At 131\,072 tokens, keeping a block hot for 1024 tokens after it was last in the top 512: 0.2--9\,\% of
+  raw requests are cold, book loss unchanged, code loss 0.0797 $\to$ 0.079--0.081.
+\item With no raw keys and values at all the code loss is 0.335, so the raw tier is needed.
+\end{itemize}
+
+\section{Scaling to 524\,288 tokens}
+\label{sec:scale}
+
+The stock forward cannot run at this length (it builds a $T\times T$ mask of 256\,GiB), so the script
+\file{scale_eval.py} processes the MoE, hyper-connections and GDN in pieces with the recurrent
+state carried over; at 131\,072 this agrees with the stock forward (KL 0.002). Loss on the last 4096 tokens of
+one 524\,288-token sequence, with the context cut to shorter suffixes:
+
+\begin{center}
+\begin{tabular}{rrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{book} & \multicolumn{2}{c}{code} & & \\
+context & teacher & student & teacher & student & time & peak memory \\
+\midrule
+131\,072 & 1.6245 & 1.6247 & 0.0663 & 0.0708 & 31\,s & 104\,GB \\
+262\,144 & 1.6188 & 1.6264 & 0.0648 & 0.0684 & 69\,s & 111\,GB \\
+524\,288 & 1.6192 & 1.6264 & 0.0643 & 0.0669 & 167\,s & 143\,GB \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A hot tier of fixed capacity at 524\,288 tokens (least recently selected blocks evicted):
+
+\begin{center}
+\begin{tabular}{rrrrr}
+\toprule
+hot blocks & cold share, book & cold share, code & book loss & code loss \\
+\midrule
+all & 0 & 0 & 1.626 & 0.067 \\
+16\,384 & 6\,\% & 5\,\% & 1.633 & 0.070 \\
+8\,192 & 9\,\% & 7\,\% & 1.635 & 0.075 \\
+4\,096 & 14\,\% & 10\,\% & 1.646 & 0.076 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{VRAM budget on two RTX 5090 (64\,GB).} One million tokens of context: index 0.8 + compressed 6.1 +
+hot raw 1.6 + GDN state 0.1 $\approx$ 8.5\,GB. Non-expert weights 9.2\,GB, working memory about 3\,GB. That
+leaves about 43\,GB for experts, 68\,\% of them; the rest is served from host RAM. The loader already supports
+experts in pinned RAM. This is arithmetic from measured sizes, not a run on 5090 cards.
+
+\section{Retrieval at 524\,288 tokens}
+
+Same key--value task, 128 queries, needles spread over the whole context:
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+variant & exact, 131\,072 & exact, 524\,288 & token accuracy, 524\,288 \\
+\midrule
+teacher & 100\,\% & 89\,\% & 98.3\,\% \\
+student, everything hot & 100\,\% & 88\,\% & 98.2\,\% \\
+student, 16\,384 hot blocks & 100\,\% & 82\,\% & 95.9\,\% \\
+student, 4\,096 hot blocks & 98\,\% & 76\,\% & 94.1\,\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The misses do not depend on the distance to the needle (88--91\,\% in every distance quartile for the
+teacher). The hot tier costs more here than on ordinary text because this is its worst case: the needle is
+cold and the answer is needed before its raw data arrives. Copying a 2048-token passage from the start of the
+context: 99.95\,\% of tokens for the teacher, 99.8\,\% for the student.
+
+\section{Why retrieval degrades}
+\label{sec:gdn}
+
+To separate the candidate causes, the 64 needles were placed in the last 131\,072 tokens and the same suffix
+was run alone or after a prefix of unrelated text (3 episodes, 192 queries; teacher).
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+variant & exact codes \\
+\midrule
+suffix alone (131\,072) & 192 / 192 \\
+suffix alone, positions shifted by +393\,216 & 192 / 192 \\
+prefix 393\,216 + suffix & 182 / 192 \\
+same, attention forbidden to select the prefix & 185 / 192 \\
+same, selection of 1024 blocks & 179 / 192 \\
+same, selection of 2048 blocks & 182 / 192 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+\item \textbf{Positions are not the cause:} shifting them changes no answer.
+\item \textbf{At this length most of the loss does not come from the attention:} hiding the prefix from it
+  leaves 7 of the 10 losses, and a larger selection recovers none.
+\item \textbf{What remains is the GDN state.} With the prefix hidden from attention, the prefix reaches the
+  suffix only through the recurrent state of the 36 GDN layers.
+\item \textbf{The mechanism is visible in the indexer.} With an identical candidate set, the share of queries
+  whose needle block is in the top 512 falls (layer 19: 87\,\% $\to$ 67\,\%; layer 23: 84\,\% $\to$ 64\,\%). The
+  long history distorts the token representations, and the indexer then ranks the right block lower.
+\end{itemize}
+The student behaves the same way (192/192 alone, 185/192 with the prefix).
+
+\paragraph{Dependence on the prefix length.} Same episodes, lost codes out of 192 relative to the suffix alone
+(\file{experiments/gdn_diag.py}):
+
+\begin{center}
+\begin{tabular}{rrrr}
+\toprule
+prefix & total context & lost, full attention & lost, prefix hidden from attention \\
+\midrule
+65\,536 & 196\,608 & 0 & 0 \\
+131\,072 & 262\,144 & 1 & 0 \\
+262\,144 & 393\,216 & 8 & 1 \\
+393\,216 & 524\,288 & 10 & 7 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Up to the declared maximum of 262\,144 tokens nothing is lost. Beyond it there are two effects with different
+onsets. At 393\,216 tokens of context the loss comes from the attention seeing the prefix (8 against 1). At
+524\,288 the GDN state adds its own damage (7 lost even with the prefix hidden). The two do not add up, and
+with 192 queries differences of two or three codes are within noise.
+
+\paragraph{Which GDN layers.} Prefix 393\,216, prefix hidden from attention, recurrent state reset to zero at
+the start of the suffix in some of the layers. Groups: g0 = GDN layers with index 0--15, g1 = 16--31, g2 =
+32--47 (12 layers each).
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+state reset in & lost codes \\
+\midrule
+no layer & 7 \\
+all 36 layers & 0 \\
+g0 only & 0 \\
+g1 only & 7 \\
+g2 only & 7 \\
+all but g0 (g0 keeps the long history) & 6 \\
+all but g1 & 0 \\
+all but g2 & 0 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The damage is entirely in the first third of the model: resetting the 12 GDN layers below layer 16 removes
+it, and keeping the long history in those layers alone reproduces it. The norm of the recurrent state is
+flat over the whole 524\,288 tokens in every layer, so this is not a growth or saturation of the state; what
+the state of the early layers contains after a very long history is what disturbs the later computation.
+
+\paragraph{Consequences.}
+\begin{itemize}
+\item The fine-tuning for length can be restricted to the 12 early GDN layers (and possibly the indexer),
+  which reduces the trained parameters. The gradient path does not get shorter: these are the earliest
+  layers.
+\item A training-free stop-gap exists for the GDN part: limiting the history seen by the early GDN layers. Its
+  effect on tasks that need that history was not measured.
+\item The attention part (selection among more than 65\,536 blocks) is a separate problem. Selecting more
+  blocks did not help at 524\,288; whether the indexer or the attention itself fails was not separated.
+\end{itemize}
+
+\section{Expert usage}
+
+Router statistics of the teacher on 131\,072 tokens each of encyclopedia text, a book and code (480 expert
+calls per token).
+
+\begin{itemize}
+\item Within one text, half of the experts cover 87--98\,\% of calls.
+\item Between text types the usage frequencies are uncorrelated ($-0.07$ to $+0.08$), while two halves of the
+  same text correlate at 0.80--0.95.
+\item \textbf{Static placement fails:} with 68\,\% of experts on the GPU chosen from the other two texts,
+  27--40\,\% of calls miss, which is the level of a random choice.
+\item \textbf{A dynamic cache works} (expert kept for $W$ tokens after its last use):
+\end{itemize}
+
+\begin{center}
+\begin{tabular}{rrr}
+\toprule
+$W$ & experts held & misses per token \\
+\midrule
+256 & 39--56\,\% & 12--18 \\
+1\,024 & 58--79\,\% & 3--4 \\
+4\,096 & 74--92\,\% & 0.5--0.8 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+One expert is about 2.6\,MB, so at the 68\,\% budget a token needs roughly 9\,MB fetched from RAM.
+Limits: each text is of one kind (an agent switching between code, logs and prose will re-warm the cache at
+every switch), the table is a time-to-live model rather than a strict capacity, and the transfer speed was not
+measured.
+
+\section{Open issues}
+
+\begin{itemize}
+\item Retrieval beyond 262\,144 tokens of context (Section~\ref{sec:gdn}).
+\item The end-of-turn failure of the original model on some long code contexts.
+\item No incremental decoding; no kernels for RTX 5090; nothing has been run on 5090 cards.
+\item The fp32 GDN workaround is not in the loader or the distillation script.
+\item The student was not fine-tuned for demotion to compressed entries or for long context.
+\item The SSD tier is not implemented; transfer speeds for the K/V and expert caches are not measured.
+\item Backward kernel at 131\,072 tokens: slowdown unexplained, gradients unchecked.
+\end{itemize}
+
+\section{Where things are}
+
+\begin{longtable}{p{0.42\textwidth}p{0.52\textwidth}}
+\toprule
+path & content \\
+\midrule
+\file{hybrid_attn/} & hybrid layer, selection, PyTorch reference, kernel wrapper \\
+\file{kernels/kernel_best.cu} & generation-1 forward kernel \\
+\file{kernels/nv/} & generation-2 kernels (forward and backward) \\
+\file{experiments/distill_local.py} & layer-local distillation \\
+\file{runs/distill/d0p1B/ckpt.pt} & distilled student \\
+\file{experiments/long_eval.py}, \file{code_eval.py} & evaluation up to 131\,072 \\
+\file{experiments/fp32_check.py} & determinism with fp32 GDN \\
+\file{experiments/sel_drift.py}, \file{sel_pool.py} & selection drift and pooled selection \\
+\file{experiments/tier_eval.py} & index in memory, tiered raw K/V \\
+\file{experiments/scale_eval.py} & forward in pieces, scaling to 524\,288 \\
+\file{experiments/needle_eval.py} & retrieval at 524\,288 \\
+\file{experiments/expert_usage.py} & expert usage and cache models \\
+\file{experiments/needle_diag.py}, \file{gdn_diag.py} & diagnosis of the retrieval misses \\
+\file{runs/long/*.json} & results of all of the above \\
+\bottomrule
+\end{longtable}
+
+\end{document}

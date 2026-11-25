@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hybrid-fa-vllm"
+version = "0.1.0"
+description = "vLLM plugin: Qwen3.8-Flash-Next with hybrid sparse attention (raw + compressed blocks) and a persistent long-context cache"
+requires-python = ">=3.11"
+authors = [{ name = "hybrid_fa developers" }]
+license = { text = "Apache-2.0" }
+# torch / transformers / vllm are deliberately not pinned here: the plugin runs inside an existing serving
+# environment (vLLM 0.34.x pins torch==2.14.0 itself; the standalone server only needs torch + transformers).
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+vllm = ["vllm>=0.34,<0.35"]
+test = ["pytest"]
+
+[project.entry-points."vllm.general_plugins"]
+hybrid_fa = "hybrid_fa_vllm:register"
+
+[project.entry-points."vllm.platform_plugins"]
+hybrid_fa_cuda_no_nvml = "hybrid_fa_vllm.platform:cuda_without_nvml"
+
+[project.scripts]
+hybrid-fa-serve = "hybrid_fa_vllm.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

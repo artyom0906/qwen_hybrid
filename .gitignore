@@ -1,0 +1,20 @@
+# checkpoints, datasets, evaluation dumps and benchmark result folders live outside the repository (see README)
+runs/
+# external code, virtual environments, cluster ssh config
+/third_party/
+.venv*/
+# build products and caches
+__pycache__/
+*.pyc
+build/
+*.so
+*.cubin
+*.sass
+kcache/
+# logs and cluster job output (may contain local paths and test keys)
+*.log
+*.out
+*.bak
+# agent loop logs and model comparison runs
+/cmp/
+loop_logs/

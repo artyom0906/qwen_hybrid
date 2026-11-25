@@ -1,0 +1,8 @@
+[console_scripts]
+hybrid-fa-serve = hybrid_fa_vllm.server:main
+
+[vllm.general_plugins]
+hybrid_fa = hybrid_fa_vllm:register
+
+[vllm.platform_plugins]
+hybrid_fa_cuda_no_nvml = hybrid_fa_vllm.platform:cuda_without_nvml
