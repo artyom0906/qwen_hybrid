@@ -44,6 +44,7 @@ args = ap.parse_args()
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
+from hybrid_attn.ckpt import load as load_ckpt  # noqa: E402
 sys.path.insert(0, os.environ.get("FLASHNEXT_DIR", os.path.expanduser("~/src/neuaral-research")))
 from flashnext.loader import NGramTable, load  # noqa: E402
 from hybrid_attn import HybridConfig  # noqa: E402
@@ -62,7 +63,7 @@ layers = model.model.language_model.layers
 qsa = [i for i, l in enumerate(layers) if hasattr(l, "self_attn")]
 stock = {i: layers[i].self_attn for i in qsa}
 if args.ft:
-    _ft = torch.load(args.ft, map_location="cpu")
+    _ft = load_ckpt(args.ft, map_location="cpu")
     _named = dict(model.named_parameters())
     _moved = 0.0
     with torch.no_grad():
@@ -76,7 +77,7 @@ if args.a4:
     sys.path.insert(0, ROOT)
     from hybrid_attn import a4 as _a4
     _a4.install(model)
-ck = torch.load(args.ckpt, map_location=dev)
+ck = load_ckpt(args.ckpt, map_location=dev)
 KR = ck["args"]["k_raw"]
 
 
@@ -472,7 +473,7 @@ def fwd(v, ids, cap):
 # With a ckpt of distill_latent.py the student's K and V go through its learned latent (always on); with --coarse the
 # groups are scored by the learned keys of train_coarse.py.
 MODE = [None]                       # None = exact; (kind, G, C): kind "mean" / "oracle" / a learned variant "16x1"
-_ck = torch.load(args.ckpt, map_location=dev)
+_ck = load_ckpt(args.ckpt, map_location=dev)
 LAT = _ck.get("latent")
 del _ck
 if LAT is not None:
@@ -513,7 +514,7 @@ if LAT is not None:
     print("latent rank", LAT[qsa[0]]["E"].shape[-1], flush=True)
 HEADS = {}
 if args.coarse:
-    cc = torch.load(args.coarse, map_location=dev)
+    cc = load_ckpt(args.coarse, map_location=dev)
     for i in qsa:
         for name in args.coarse_variants.split(","):
             pre_ = name + "."

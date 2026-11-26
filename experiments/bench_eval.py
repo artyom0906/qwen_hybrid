@@ -41,6 +41,7 @@ args = ap.parse_args()
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
+from hybrid_attn.ckpt import load as load_ckpt  # noqa: E402
 sys.path.insert(0, os.environ.get("FLASHNEXT_DIR", os.path.expanduser("~/src/neuaral-research")))
 from flashnext.loader import NGramTable, load  # noqa: E402
 
@@ -52,7 +53,7 @@ for m in model.modules():
         m.mm, m.offsets = np.array(m.mm[a:b]), m.offsets - a
 ft_step = None
 if args.ft:
-    _ft = torch.load(args.ft, map_location="cpu")
+    _ft = load_ckpt(args.ft, map_location="cpu")
     _named = dict(model.named_parameters())
     _moved = 0.0
     with torch.no_grad():

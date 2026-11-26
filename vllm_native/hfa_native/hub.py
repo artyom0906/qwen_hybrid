@@ -92,6 +92,14 @@ def project_root() -> str:
     return root
 
 
+def load_ckpt(path: str) -> dict:
+    """A checkpoint of the project: .safetensors (hybrid_attn/ckpt.py) or the older torch pickle."""
+    project_root()
+    from hybrid_attn.ckpt import load
+
+    return load(os.path.expanduser(path), map_location="cpu")
+
+
 def load_backend(name: str, device):
     """'torch' -> None, 'nv' -> kernels/nv/hybrid.py, 'ptx' -> the same + ptx_launch, 'sm120' -> kernels/sm120/hybrid_sm120.py."""
     root = project_root()
@@ -173,7 +181,7 @@ class Hub:
         self.info: dict = {}
         k_raw_ck = None
         if self.student_path:
-            ck = torch.load(os.path.expanduser(self.student_path), map_location="cpu")
+            ck = load_ckpt(self.student_path)
             self.student = {i: {k: v for k, v in ck["student"][i].items() if not k.startswith("orig.indexer.")}
                             for i in self.layer_ids}
             k_raw_ck = (ck.get("args") or {}).get("k_raw")
@@ -241,7 +249,7 @@ class Hub:
             log.warning("HFA_TWO_STAGE ignored: needs a hybrid config with window >= %d (cfg %s)", G * self.block, self.cfg)
             self.info["two_stage"] = {"enabled": False, "reason": "config"}
             return
-        heads = torch.load(os.path.expanduser(path), map_location="cpu")["heads"]
+        heads = load_ckpt(path)["heads"]
         self.coarse = {}
         for i in self.layer_ids:
             c = layer_budget.get(i, budget)

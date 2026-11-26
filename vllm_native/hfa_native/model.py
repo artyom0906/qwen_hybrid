@@ -27,7 +27,7 @@ from vllm.models.qwen4_exp.nvidia.model_state import Qwen4ExpModelState
 
 from . import seggraph
 from .attention import HfaQSAAttention
-from .hub import Hub
+from .hub import Hub, load_ckpt
 
 log = logging.getLogger("hfa_native")
 
@@ -169,7 +169,7 @@ def _substitute(hub: Hub, weights: Iterable[tuple[str, torch.Tensor]], prefix: s
     rep = {"ft": 0, "student": 0, "ft_names": 0}
     odd = []
     if hub.ft_path:
-        ft = torch.load(os.path.expanduser(hub.ft_path), map_location="cpu")
+        ft = load_ckpt(hub.ft_path)
         for n, v in ft["params"].items():
             t = _tail(n)
             if t is None or t in sub:

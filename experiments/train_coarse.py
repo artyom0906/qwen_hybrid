@@ -47,6 +47,7 @@ import torch.nn.functional as F  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
+from hybrid_attn.ckpt import load as load_ckpt  # noqa: E402
 sys.path.insert(0, os.environ.get("FLASHNEXT_DIR", os.path.expanduser("~/src/neuaral-research")))
 import transformers.models.qwen4_exp.modeling_qwen4_exp as M  # noqa: E402
 from flashnext.loader import NGramTable, load  # noqa: E402
@@ -68,7 +69,7 @@ def say(*a):
 model, tok, info = load(gpus=(0,), verbose=rank == 0)
 dev = model.get_input_embeddings().weight.device
 if args.ft:
-    _ft = torch.load(args.ft, map_location="cpu")
+    _ft = load_ckpt(args.ft, map_location="cpu")
     _named = dict(model.named_parameters())
     with torch.no_grad():
         for n_, v_ in _ft["params"].items():
@@ -295,7 +296,7 @@ def save():
 
 
 if args.init:
-    sd = torch.load(args.init, map_location=dev)["heads"]
+    sd = load_ckpt(args.init, map_location=dev)["heads"]
     for i in qsa:
         keep = {k: v for k, v in sd[i].items() if k.split(".")[0] in heads[i]}       # variants of this run only
         missing, unexpected = heads[i].load_state_dict(keep, strict=False)
