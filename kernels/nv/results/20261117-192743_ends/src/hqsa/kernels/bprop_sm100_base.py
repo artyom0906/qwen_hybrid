@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# Modified for the hybrid_fa project; the original is in kernels/nv/hqsa_orig/.
 # Adapted from sdpa/bwd/kernels/sm100/bprop_sparse_d256_f16.py.
 
 """Native packed QSA backward for Blackwell SM100/103.

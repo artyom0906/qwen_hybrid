@@ -1,5 +1,6 @@
 # Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: MIT
+# Modified for the hybrid_fa project; the original is in kernels/nv/hqsa_orig/.
 # Adapted from sdpa/fwd/kernels/sm107/sparse_d256_f16.py.
 """QSA forward for SM100/103: gathered four-token blocks and packed GQA.
 

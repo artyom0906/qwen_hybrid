@@ -150,3 +150,7 @@ Native integration switches (`HFA_MODE`, `HFA_KERNEL`, `HFA_RAW_TIER`, `HFA_MAX_
 - Two-stage coarse block selection is available only in native vLLM prefill, off by default (`HFA_TWO_STAGE=1`, `HFA_COARSE_CKPT`): prefill of 524 288 tokens takes 22.9 s instead of 36.1 s, with retrieval at 124 / 120 against 125 / 125 for exact selection. Decode steps and the plugin use exact selection.
 - The general-benchmark loss of about 0.5 points from length-only fine-tuning is not recovered.
 - The original model's end-of-turn failure on some long code contexts remains; the hybrid layer does not cause it.
+
+## License
+
+The code is under the Apache License 2.0 (`LICENSE`). `kernels/nv` contains files from NVIDIA's cudnn-frontend under their own Apache-2.0 and MIT headers; see `NOTICE`. No model weights are in this repository: the checkpoints are derivative works of Qwen3.8-Flash-Next and are distributed under the Qwen Community License 1.0, with the notice required by the NVIDIA Open Model License for the NVFP4 checkpoint they were trained on.

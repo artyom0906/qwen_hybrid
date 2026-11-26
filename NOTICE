@@ -1,0 +1,26 @@
+hybrid_fa
+Copyright 2026 The hybrid_fa authors
+
+Unless a file states otherwise, the code in this repository is licensed under the Apache License,
+Version 2.0 (see LICENSE).
+
+Third-party code
+----------------
+
+kernels/nv/hqsa_orig/, kernels/nv/hqsa/, kernels/nv/best/hqsa/, kernels/nv_bw/hqsa/ and the copies under
+kernels/nv/results/*/src/hqsa/ come from NVIDIA's cudnn-frontend:
+
+  cudnn-frontend
+  Copyright (c) 2020-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+  This product includes software developed at NVIDIA CORPORATION (https://www.nvidia.com/).
+
+Each of these files keeps its SPDX header: most are under the Apache License, Version 2.0 (LICENSE), some
+under the MIT license (LICENSES/cudnn-frontend-MIT.txt). kernels/nv/hqsa_orig/ holds the files as taken from
+cudnn-frontend; files in the other directories that were changed for this project say so in a line below
+their header. NVIDIA's own notice file is reproduced in LICENSES/cudnn-frontend-NOTICE.txt.
+
+Model
+-----
+
+This repository contains no model weights. The code works on Qwen3.8-Flash-Next (Qwen Community License 1.0)
+in NVIDIA's NVFP4 quantisation (NVIDIA Open Model License); see the model cards for their terms.
