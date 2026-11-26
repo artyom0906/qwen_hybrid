@@ -34,6 +34,14 @@ import hfa_native  # noqa: E402
 
 hfa_native.register()
 
+if os.environ.get("HFA_GUARD_ALL", "1") == "1":
+    # vLLM's --api-key only guards /v1, /v2, /inference and /cohere.  /invocations (inference), /tokenize, /detokenize,
+    # /metrics, /load, /docs and the elastic-EP endpoints answer without a key, which matters as soon as the port is
+    # reachable through a tunnel.  Guard every path, /health included (a 401 there still means "up").
+    from vllm.entrypoints.serve.middleware import authenticate as _auth
+
+    _auth.GUARDED_PREFIX = ("/",)
+
 if __name__ == "__main__":
     from vllm.entrypoints.cli.main import main
 

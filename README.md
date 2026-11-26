@@ -76,7 +76,7 @@ Inside vLLM the PTX rewrite gains about 1 % of hybrid prefill and nothing for pl
 
 Hybrid prefill takes 5.2 s at 131 072 and 36.3 s at 524 288 (stock: 3.7 s at 131 072). The host tier is bitwise equal to the all-on-device path.
 
-### Workstation (2× RTX 5090, 94 GB RAM)
+### Workstation (2× RTX 5090, 96 GB RAM, 94 GiB usable)
 
 Native vLLM with the hybrid on the workstation, raw K/V in host RAM, against the eager plugin on both cards. One card: card 0 with 54 GiB of experts in host RAM. Two cards: vLLM pipeline parallelism, 32–34 layers on card 0 and the rest resident on card 1 (it sits on a PCIe 3 x1 link, so it never reads weights from host RAM), 29–36 GiB of experts in host RAM.
 
