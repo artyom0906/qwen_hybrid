@@ -15,6 +15,8 @@ hyper-connections, low-latency GEMMs, CUDA graphs, scheduler, sampler.
                 a gathered table per launch; bit-identical outputs
   nv_launch.py  direct launch of the B200 attention kernel (kernels/nv)
   hub.py        configuration (HFA_* environment), per-request state, kernels
+  sched.py      HFA_REUSE=1 (context reuse between requests): the scheduler that keeps vLLM's prefix-cache hits
+                inside the one context whose caches we keep
 
 Entry points: `register()` in a process that then builds vLLM's engine (bench/run_engine.py, serve.py)."""
 from __future__ import annotations

@@ -51,6 +51,17 @@ Configuration (environment, read once when the model is built):
   HFA_COARSE_BUDGET   candidate blocks kept per query (default 8192)
   HFA_COARSE_LAYER_BUDGET  per-layer budgets, layer:budget,...  (default: the working setting of the report,
                       16384 for layers 3, 7, 15, 23 and 4096 for layers 27-47; "none": HFA_COARSE_BUDGET everywhere)
+  HFA_REUSE           1: context reuse between requests (default 0: every request prefills its whole prompt and
+                      prefix caching must be off, as before).  Run with vLLM's prefix caching ON and
+                      --max-num-seqs 1.  vLLM keeps the state of the GDN / PLE layers at the last block boundary
+                      of a prompt (its Mamba "align" checkpoints, hash-addressed) and starts a request whose
+                      prompt begins with the same tokens at that boundary; we keep the caches of the last
+                      finished request (one context: device tables, and the host tier's rows with
+                      HFA_RAW_TIER=host) and the next request continues on them from the boundary vLLM reports
+                      (`LayerCache.rewind`).  The kept context is freed when the next request starts anywhere
+                      else (it starts cold) and replaced when a request finishes.  sched.HfaScheduler (installed
+                      by model._attach) limits vLLM's prefix-cache hits to the prefix the new prompt shares with
+                      the kept context, so a checkpoint of an older context is never used
 """
 from __future__ import annotations
 
@@ -59,6 +70,7 @@ import os
 import sys
 import time
 
+import numpy as np
 import torch
 
 log = logging.getLogger("hfa_native")
@@ -120,19 +132,25 @@ def latent_maps(lat: dict, layers: list[int]) -> dict:
 
 
 class ReqState:
-    __slots__ = ("req_id", "layers", "t_open", "prompt_len")
+    __slots__ = ("req_id", "layers", "t_open", "prompt_len", "tokens")
 
     def __init__(self, req_id: str, layer_ids, prompt_len: int, tier: tuple | None = None, block: int = 4):
         from .cache import LayerCache
         from .tier import RawTier
 
         self.req_id, self.prompt_len, self.t_open = req_id, prompt_len, time.time()
+        self.tokens = None        # HFA_REUSE: token ids of the request (int32; of the cached rows once it is kept)
         hint = prompt_len + 2048
         self.layers = {i: LayerCache(hint, RawTier(tier[0], tier[1], block, hint) if tier else None)
                        for i in layer_ids}
 
     def nbytes(self) -> int:
         return sum(s.nbytes() for s in self.layers.values())
+
+    def rows(self) -> int | None:
+        """Tokens every layer holds, None when the layers disagree (a step that failed half way)."""
+        ns = {s.n for s in self.layers.values()}
+        return ns.pop() if len(ns) == 1 else None
 
     def host_bytes(self) -> int:
         return sum(s.host_bytes() for s in self.layers.values())
@@ -200,6 +218,8 @@ class Hub:
                          if _env("HFA_RAW_TIER", "device") == "host" else None)
         self.tier_peak = {"host_bytes": 0, "device_bytes": 0}
         self.topk = _env("HFA_TOPK", "auto")          # resolved with the device (ensure_backend)
+        self.reuse = _env("HFA_REUSE", "0") == "1"
+        self.kept: ReqState | None = None      # HFA_REUSE: the caches of the last finished request
         self.coarse = None          # two-stage selection: layer index -> {"G", "u", "A", "budget"} (cpu tensors)
         if _env("HFA_TWO_STAGE", "0") == "1":
             self._load_coarse()
@@ -232,13 +252,47 @@ class Hub:
                                   "budgets": {i: c["budget"] for i, c in self.coarse.items()}}
 
     # ---- request lifecycle (model state) ----
-    def open(self, req_id: str, prompt_len: int) -> None:
-        self.reqs[req_id] = ReqState(req_id, self.layer_ids, prompt_len, self.raw_tier, self.block)
+    def open(self, req_id: str, prompt_len: int, start: int = 0, tokens=None) -> None:
+        """A request enters the engine.  start: the tokens vLLM's prefix cache covers (0 without HFA_REUSE);
+        tokens: the token ids the request starts with (HFA_REUSE)."""
+        kept, self.kept = self.kept, None       # whatever happens the kept context is used up or freed here
+        ids = np.asarray(tokens, dtype=np.int32) if self.reuse and tokens is not None else None
+        if start:
+            have = kept.rows() if kept is not None else None
+            if (have is None or have < start or ids is None or len(ids) < start
+                    or not np.array_equal(kept.tokens[:start], ids[:start])):
+                raise RuntimeError(
+                    f"hfa_native: request {req_id} starts at token {start} but the kept context "
+                    f"({'none' if kept is None else f'{have} tokens of {kept.req_id}'}) does not hold that prefix: "
+                    "HFA_REUSE=1 needs sched.HfaScheduler and --max-num-seqs 1; without HFA_REUSE run with "
+                    "--no-enable-prefix-caching")
+            for i, st in kept.layers.items():
+                st.rewind(start, self.block, self.coarse[i]["G"] if self.coarse else 0)
+                st.hint = max(st.hint, prompt_len + 2048)
+            kept.req_id, kept.prompt_len, kept.t_open, kept.tokens = req_id, prompt_len, time.time(), ids
+            self.reqs[req_id] = kept
+            self.stats["reused"] = self.stats.get("reused", 0) + 1
+            self.stats["reused_tokens"] = self.stats.get("reused_tokens", 0) + start
+            self.stats["last_start"] = start
+        else:
+            del kept                            # freed before the new request allocates
+            r = self.reqs[req_id] = ReqState(req_id, self.layer_ids, prompt_len, self.raw_tier, self.block)
+            r.tokens = ids
+            self.stats["last_start"] = 0
         self.stats["opened"] += 1
 
-    def close(self, req_id: str) -> None:
+    def close(self, req_id: str, tail=None) -> None:
+        """The request leaves the engine.  tail(a, b) -> the token ids [a, b) of the request (HFA_REUSE: those
+        behind the ids given to `open`, i.e. the generated tokens that were fed back)."""
         r = self.reqs.pop(req_id, None)
         if r is not None:
+            if self.reuse:
+                n, ids = r.rows(), r.tokens
+                if n and ids is not None and len(ids) < n and tail is not None:
+                    ids = np.concatenate([ids, np.asarray(tail(len(ids), n), dtype=np.int32)])
+                if n and ids is not None and len(ids) >= n:
+                    r.tokens = ids[:n].copy()
+                    self.kept = r               # replaces (frees) the context kept before
             self.stats["closed"] += 1
             self.tier_peak["host_bytes"] = max(self.tier_peak["host_bytes"], r.host_bytes())
             self.tier_peak["device_bytes"] = max(self.tier_peak["device_bytes"], r.nbytes())
@@ -265,6 +319,10 @@ class Hub:
              "state_bytes": sum(r.nbytes() for r in self.reqs.values()),
              "host_bytes": sum(r.host_bytes() for r in self.reqs.values()), "raw_tier": self.raw_tier,
              "closed_peak": dict(self.tier_peak)}
+        if self.reuse:
+            k = self.kept
+            d["reuse"] = {"kept_tokens": k.rows() if k is not None else 0, "kept_bytes": k.nbytes() if k is not None else 0,
+                          "kept_host_bytes": k.host_bytes() if k is not None else 0}
         if self.ptx is not None:
             d["ptx"] = dict(self.ptx.stats, decode=self.ptx.decode, so=self.ptx.path)
         if self.params:

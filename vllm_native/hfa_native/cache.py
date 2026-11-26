@@ -149,6 +149,22 @@ class LayerCache:
     def host_bytes(self) -> int:
         return self.tier.nbytes(self)[0] if self.tier is not None else 0
 
+    def rewind(self, n: int, block: int, group: int = 0) -> None:
+        """Forget the tokens from position n on (context reuse, HFA_REUSE: a kept context continues from the
+        prefix it shares with the next request).  Every table is append-only and row / block j depends on the
+        tokens up to its own end only, so the first n rows, the first n // block block keys and compressed
+        entries and the coarse keys of the complete groups (`group` blocks each) are what a request that stopped
+        at n holds; the raw index keys of an open block are not kept, hence n on a block boundary."""
+        if n == self.n:
+            return
+        if not 0 <= n < self.n or n % block:
+            raise ValueError(f"rewind to {n}: the cache holds {self.n} tokens, blocks of {block}")
+        if self.tier is not None:
+            self.tier.rewind(self, n)
+        self.n, self.nb = n, n // block
+        if group:
+            self.ng = min(self.ng, self.nb // group)
+
 
 def _scores(qi: torch.Tensor, kb: torch.Tensor) -> torch.Tensor:
     """qi (Tq, hi, d) fp32, kb (NB, d) fp32 -> (1, Tq, NB)."""

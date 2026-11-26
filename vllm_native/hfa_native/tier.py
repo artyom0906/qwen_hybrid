@@ -99,6 +99,21 @@ class RawTier:
             st.V[:keep].copy_(st.V[used - keep:used].clone())
         st.base = st.n - keep
 
+    def rewind(self, st, n: int) -> None:
+        """The rows from n on are dropped (LayerCache.rewind, called before st.n changes).  Inside the device
+        window nothing moves; below it the window is filled again with the last rows before n from the host
+        (every row below st.base is there)."""
+        if st.K is None:
+            return
+        if n < st.base:
+            keep = min(n, self.window)
+            if keep:
+                st.K[:keep].copy_(self.HK[n - keep:n])
+                st.V[:keep].copy_(self.HV[n - keep:n])
+            st.base = n - keep
+            self.stats["reloads"] = self.stats.get("reloads", 0) + 1
+        self.host_n = min(self.host_n, n)
+
     # ---- a launch ----
     def table(self, st, ids: torch.Tensor):
         """ids (..., N) raw row ids on the device, -1 = empty -> (Kt, Vt [U, Hkv, D] on the device, ids renumbered

@@ -10,6 +10,11 @@ system_utils.py:123) the child imports the main module again before it does anyt
 architecture names are taken over there too; with fork the registry is inherited.  Nothing has to be installed
 into the environment.  Prefix caching must be off: our caches are per request (hfa_native refuses to start
 otherwise).
+
+Context reuse between requests (a follow-up request continues from the caches of the previous one instead of
+prefilling the shared prefix again, hfa_native/hub.py HFA_REUSE): one sequence at a time, vLLM's prefix caching on
+
+    HFA_REUSE=1 HFA_MODE=ours ... python serve.py <snapshot dir> --enable-prefix-caching --max-num-seqs 1 ...
 """
 import os as _os
 if _os.environ.get("HFA_PIN_ARENA") == "1":          # pinned arenas for vLLM's expert offload (pin_arena.py)

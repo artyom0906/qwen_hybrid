@@ -90,6 +90,17 @@ Native vLLM with the hybrid on the workstation, raw K/V in host RAM, against the
 
 Two-card decode figures marked ~ are estimated from request times; the others are measured over 512 tokens or from step timestamps. Stock native vLLM on one card decodes at 16.9 tok/s, so speed is set by reading experts from host RAM, not by attention; the second card helps because fewer experts are read from host RAM per token. Memory at the limits: one card at 524 288 is full (29.2 GB, peaks to 32.1 of 32.6 GB, 11.1 GB of host RAM free); two cards at 1 040 000 peak at 28.9 and 31.1 GB with 9.9 GB of host RAM free. Two-stage selection saves 7 % of prefill at 524 288 on one card.
 
+**Expert cache and context reuse (26 November).** Expert use is concentrated (a per-layer LRU cache of 128 of 512 experts serves 85–91 % of routed slots), so `HFA_EXPERT_CACHE=<slots per layer>` keeps such a cache on the card for layers whose experts are in host RAM, maintained by two small CUDA kernels inside the decode graph. `HFA_REUSE=1` with vLLM's prefix caching keeps the last request's context, and a follow-up request that extends it prefills only its tail.
+
+| Workstation, hybrid in native vLLM | Short prompt, tok/s | Decode at 524 288, tok/s | Cold prefill of 524 288, s | Follow-up turn at 524 288, s to first token |
+| :--- | :---: | :---: | :---: | :---: |
+| One card, no cache | 16.8 | 15.4 | 264–287 | same as cold |
+| One card, cache 128 | 62.3 | not run (host RAM) | – | – |
+| Two cards, no cache | 27–30 | ~25 | 180–189 | same as cold |
+| Two cards, cache 128, reuse | 59.5–65.6 | ~43 | 224–227 | 1.7 |
+
+At 1 040 000 tokens the two-card layout with cache and reuse still runs (cold prefill 427 s, a repeated prompt answers after 1.1 s) but decodes at about 23 tok/s with 4.6 GB of host RAM left, so 524 288 is the practical limit of this machine. Over HTTP (`vllm_native/serve_workstation2.sh`, key-protected, 127.0.0.1): 52 tok/s on a short prompt; with 107 000 tokens of context the first answer starts after 42 s and the follow-up turn after 0.9 s. Low-rank compression of the experts was measured and ruled out (an expert needs about 470 of 640 singular values for 90 % of its energy).
+
 `HFA_PIN_ARENA=1` packs offloaded experts into 2 GiB pinned arenas; without it PyTorch's pinned allocator rounds every expert tensor up to a power of two and 54 GiB of experts take 68.7 GB of host RAM instead of 56.2 GB. `HFA_OFFLOAD_GB_BY_RANK=32,0` with `VLLM_PP_LAYER_PARTITION=34,14` sets the two-card layout.
 
 ## Quickstart
@@ -104,6 +115,12 @@ Native server for one RTX 5090 (binds 127.0.0.1, ready about 2 minutes after sta
 
 ```bash
 API_KEY=... vllm_native/serve_workstation.sh 8000
+```
+
+Native server for both cards with the expert cache and context reuse (ready about 4 minutes after start):
+
+```bash
+API_KEY=... vllm_native/serve_workstation2.sh 8000
 ```
 
 PTX forward for B200 (picked automatically by `HFA_KERNEL=auto` once built):
@@ -128,8 +145,8 @@ Native integration switches (`HFA_MODE`, `HFA_KERNEL`, `HFA_RAW_TIER`, `HFA_MAX_
 
 ## Limitations
 
-- The native vLLM integration disables prefix caching and lacks the plugin's context reuse between requests, rewind marks and disk snapshots.
-- On the RTX 5090s the two-card layout has only been run through the benchmark script, not the HTTP server; its long-context decode speed is an estimate, and outputs have not been compared with the B200 runs. The model then needs both cards and about 85 GB of host RAM at 1M tokens.
+- Context reuse in the native integration keeps one context and serves one sequence at a time; rewind marks and disk snapshots of the plugin are not ported.
+- On the RTX 5090s, outputs have not been compared with the B200 runs, context reuse across two cards is behind an experimental switch, and at 1M tokens the machine has no memory headroom.
 - Two-stage coarse block selection is available only in native vLLM prefill, off by default (`HFA_TWO_STAGE=1`, `HFA_COARSE_CKPT`): prefill of 524 288 tokens takes 22.9 s instead of 36.1 s, with retrieval at 124 / 120 against 125 / 125 for exact selection. Decode steps and the plugin use exact selection.
 - The general-benchmark loss of about 0.5 points from length-only fine-tuning is not recovered.
 - The original model's end-of-turn failure on some long code contexts remains; the hybrid layer does not cause it.

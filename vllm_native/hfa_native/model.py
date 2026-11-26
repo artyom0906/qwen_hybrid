@@ -82,9 +82,38 @@ def _check(vllm_config) -> None:
         # Layers split over several cards (the way the model could be spread over two 32 GB cards): every rank
         # would hold the caches of its own QSA layers, see _attach.  Written, never run: opt in with HFA_ALLOW_PP=1.
         raise NotImplementedError("hfa_native: pipeline parallelism is untested (HFA_ALLOW_PP=1 to try)")
-    if vllm_config.cache_config.enable_prefix_caching:
+    reuse = os.environ.get("HFA_REUSE", "0") == "1"
+    if vllm_config.cache_config.enable_prefix_caching and not reuse:
         raise ValueError("hfa_native: run with --no-enable-prefix-caching (vLLM would skip prompt tokens whose "
-                         "rows our per-request caches never received)")
+                         "rows our per-request caches never received), or with HFA_REUSE=1 (hub.py)")
+    if reuse:
+        if not vllm_config.cache_config.enable_prefix_caching:
+            log.warning("hfa_native: HFA_REUSE=1 without vLLM's prefix caching: nothing is reused")
+        if vllm_config.scheduler_config.max_num_seqs != 1:
+            raise ValueError("hfa_native: HFA_REUSE=1 keeps one context: run with --max-num-seqs 1")
+        if pc.pipeline_parallel_size != 1 and os.environ.get("HFA_ALLOW_PP", "0") != "1":
+            # every rank keeps the caches of its own QSA layers; the engine core is another process then, so the
+            # entry point has to pass scheduler_cls="hfa_native.sched.HfaScheduler" itself (experimental)
+            raise NotImplementedError("hfa_native: HFA_REUSE=1 with pipeline parallelism (HFA_ALLOW_PP=1 to try)")
+
+
+def _install_reuse(hub: Hub, vllm_config) -> None:
+    """HFA_REUSE=1: the scheduler that keeps vLLM's prefix-cache hits inside the context we keep (sched.py).  The
+    engine core builds the model first and reads `scheduler_cls` afterwards, from this same config object."""
+    cc, sc = vllm_config.cache_config, vllm_config.scheduler_config
+    if not cc.enable_prefix_caching:
+        return
+    from .sched import HfaScheduler
+
+    if cc.block_size and cc.block_size % hub.block:
+        raise ValueError(f"hfa_native: HFA_REUSE=1 needs vLLM's block size ({cc.block_size}) to be a multiple of "
+                         f"the QSA block ({hub.block}): a request resumes on a block boundary of ours")
+    if sc.scheduler_cls not in (None, HfaScheduler, "hfa_native.sched.HfaScheduler", "vllm.v1.core.sched.scheduler.Scheduler"):
+        raise ValueError(f"hfa_native: HFA_REUSE=1 replaces the scheduler class, {sc.scheduler_cls!r} is configured")
+    sc.scheduler_cls = HfaScheduler
+    hub.info["reuse"] = {"vllm_block": cc.block_size, "mamba_cache_mode": cc.mamba_cache_mode,
+                         "retention_interval": cc.prefix_cache_retention_interval}
+    log.info("hfa_native: context reuse on: %s", hub.info["reuse"])
 
 
 def _attach(model, text_config, lm, vllm_config=None) -> Hub:
@@ -103,6 +132,8 @@ def _attach(model, text_config, lm, vllm_config=None) -> Hub:
     elif n != len(hub.layer_ids):
         raise RuntimeError(f"hfa_native: {n} QSA layers replaced, config names {hub.layer_ids}")
     object.__setattr__(model, "hfa_hub", hub)
+    if hub.reuse and vllm_config is not None:
+        _install_reuse(hub, vllm_config)
     if os.environ.get("HFA_NO_KV", "0" if hub.native_body or hub.mode == "off" else "1") == "1":
         _drop_native_kv(hub, lm, vllm_config)
     max_pos = int(os.environ.get("HFA_MAX_POS", "0") or 0)
@@ -187,18 +218,30 @@ class HfaModelState(Qwen4ExpModelState):
 
     def add_request(self, req_index, new_req_data) -> None:
         super().add_request(req_index, new_req_data)
-        if new_req_data.num_computed_tokens:
+        hub, start = self._hub(), new_req_data.num_computed_tokens
+        if start and not hub.reuse:
             raise RuntimeError(f"hfa_native: request {new_req_data.req_id} starts at token "
-                               f"{new_req_data.num_computed_tokens}: run with --no-enable-prefix-caching")
-        self._hub().open(new_req_data.req_id, len(new_req_data.prefill_token_ids))
+                               f"{start}: run with --no-enable-prefix-caching")
+        # HFA_REUSE: the request continues on the kept context from token `start` (Hub.open checks the tokens)
+        hub.open(new_req_data.req_id, len(new_req_data.prefill_token_ids), start,
+                 new_req_data.prefill_token_ids if hub.reuse else None)
 
     def remove_request(self, req_id: str) -> None:
         super().remove_request(req_id)
-        self._hub().close(req_id)
+        hub = self._hub()
+        tail = None
+        rs = getattr(self, "_hfa_req_states", None)
+        if hub.reuse and rs is not None and req_id in rs.req_id_to_index:
+            idx = rs.req_id_to_index[req_id]          # still valid: the runner frees the slot after this call
+
+            def tail(a, b, _row=rs.all_token_ids.gpu[idx]):
+                return _row[a:b].cpu().numpy()        # the generated tokens that were fed back (one read per request)
+        hub.close(req_id, tail)
 
     def prepare_inputs(self, input_batch, req_states):
         out = super().prepare_inputs(input_batch, req_states)
         hub = self._hub()
+        self._hfa_req_states = req_states
         n = input_batch.num_reqs
         loc = input_batch.query_start_loc_np[:n + 1].tolist()
         pos = input_batch.num_computed_tokens_np[:n].tolist()
@@ -234,6 +277,7 @@ def _rank_offload() -> None:
 class HfaQwen4ExpForCausalLM(native.Qwen4ExpForCausalLM):
     def __init__(self, *, vllm_config, prefix: str = "") -> None:
         _rank_offload()
+        from . import expert_cache; expert_cache.maybe_install()   # HFA_EXPERT_CACHE=<slots per layer>
         if os.environ.get("HFA_SEG", "1") == "1":
             seggraph.install()
         with _SwapQSA():
@@ -251,6 +295,7 @@ class HfaQwen4ExpForCausalLM(native.Qwen4ExpForCausalLM):
 class HfaQwen4ExpForConditionalGeneration(native.Qwen4ExpForConditionalGeneration):
     def __init__(self, *, vllm_config, prefix: str = "model") -> None:
         _rank_offload()
+        from . import expert_cache; expert_cache.maybe_install()   # HFA_EXPERT_CACHE=<slots per layer>
         if os.environ.get("HFA_SEG", "1") == "1":
             seggraph.install()
         with _SwapQSA():

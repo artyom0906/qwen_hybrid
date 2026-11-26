@@ -183,3 +183,93 @@ def test_host_tier_is_bitwise_the_device_path(name, kind, window, slack):
     assert st.n - st.base <= st.K.shape[0] <= window + max(max(pieces), slack, 16) and st.host_bytes() > 0
     if kind != "one":                      # one piece: everything is still in the device window
         assert st.base > 0 and st.tier.stats["host_rows"] > 0
+
+
+def _feed(P, st, x, out, a, pieces):
+    for n in pieces:
+        C.attend(P, st, x["q"][a:a + n], x["k"][a:a + n], x["v"][a:a + n], x["qi"][a:a + n], x["key"][a:a + n],
+                 x["clg"][a:a + n], out[a:a + n])
+        a += n
+    return a
+
+
+@pytest.mark.parametrize("name", list(CFGS))
+@pytest.mark.parametrize("tier", [None, (8, 16), (32, 5)])
+@pytest.mark.parametrize("cut", [4, 96, 160, 200])
+def test_rewind_continues_bitwise(name, tier, cut):
+    """Context reuse (HFA_REUSE): a cache that went on to T tokens, rewound to `cut` and fed another sequence with
+    the same first `cut` tokens, gives the outputs and tables of a cache that saw only that sequence."""
+    from hfa_native.tier import RawTier
+
+    cfg, T = CFGS[name], 203
+    m = cfg.block
+    assert cut % m == 0
+    x, y = make(T, cfg, seed=0), make(T, cfg, seed=7)
+    for k in ("q", "k", "v", "qi", "key", "feat"):
+        y[k][:cut] = x[k][:cut]
+    for k in ("comp", "k_ln_w", "cmp_bias", "cs"):
+        y[k] = x[k]
+    x["clg"], y["clg"] = x["comp"].proj(x["feat"]).detach(), x["comp"].proj(y["feat"]).detach()
+    P = params(x, cfg)
+    mk = lambda: C.LayerCache(0, RawTier(tier[0], tier[1], m) if tier else None)  # noqa: E731
+    ref, st0 = torch.empty(T, H, D, dtype=torch.float64), mk()
+    _feed(P, st0, y, ref, 0, [cut] + splits(T - cut, "random", seed=3))            # cold: only sequence y
+    out, st = torch.empty(T, H, D, dtype=torch.float64), mk()
+    _feed(P, st, x, out, 0, splits(T - 30, "random", seed=1) + [1] * 30)           # sequence x to its end
+    st.rewind(cut, m)
+    assert st.n == cut and st.nb == cut // m and st.base <= cut
+    _feed(P, st, y, out, cut, splits(T - cut, "random", seed=3))
+    assert torch.equal(out[cut:], ref[cut:])
+    assert st.n == st0.n and st.nb == st0.nb and torch.equal(st.KB[:st.nb], st0.KB[:st0.nb])
+    if cfg.k_raw < cfg.top_blocks:
+        assert torch.equal(st.KC[:st.nb], st0.KC[:st0.nb]) and torch.equal(st.VC[:st.nb], st0.VC[:st0.nb])
+    if tier:
+        st.tier.flush(st), st0.tier.flush(st0)
+        assert torch.equal(st.tier.HK[:T], st0.tier.HK[:T]) and torch.equal(st.tier.HV[:T], st0.tier.HV[:T])
+    else:
+        assert torch.equal(st.K[:T], st0.K[:T]) and torch.equal(st.V[:T], st0.V[:T])
+    with pytest.raises(ValueError):
+        st.rewind(cut + 1, m)                      # not on a block boundary
+
+
+def test_hub_keeps_one_context(monkeypatch):
+    """Hub.open / close with HFA_REUSE=1: the closed request is kept, continued by a request that starts inside
+    the tokens it shares, freed by a request that starts cold; a start the kept context cannot serve is refused."""
+    from types import SimpleNamespace
+
+    from hfa_native.hub import Hub
+
+    for k in list(os.environ):
+        if k.startswith("HFA_"):
+            monkeypatch.delenv(k)
+    monkeypatch.setenv("HFA_REUSE", "1")
+    monkeypatch.setenv("HFA_RAW_TIER", "host")
+    hub = Hub(SimpleNamespace(indexer_compress_ratio=4, indexer_budget=64, layer_types=["linear_attention", "qsa"]))
+    cfg = CFGS["plain"]
+    x = make(203, cfg)
+    P = params(x, cfg)
+    out = torch.empty(203, H, D, dtype=torch.float64)
+    toks = list(range(1000, 1203))
+    hub.open("a", 150, 0, toks[:150])
+    st = hub.reqs["a"].layers[1]
+    _feed(P, st, x, out, 0, [150] + [1] * 20)                       # prompt of 150 tokens + 20 generated ones
+    hub.close("a", lambda a, b: toks[a:b])
+    assert hub.kept is not None and hub.kept.rows() == 170 and hub.kept.tokens.tolist() == toks[:170] and not hub.reqs
+    with pytest.raises(RuntimeError):                               # another prompt cannot start at 148
+        hub.open("x", 190, 148, [5] * 190)
+    assert hub.kept is None
+    hub.open("a2", 150, 0, toks[:150])
+    st = hub.reqs["a2"].layers[1]
+    _feed(P, st, x, out, 0, [150] + [1] * 20)
+    hub.close("a2", lambda a, b: toks[a:b])
+    hub.open("b", 200, 148, toks[:200])                             # the follow-up continues at vLLM's boundary
+    assert hub.reqs["b"].layers[1] is st and st.n == 148 and hub.kept is None and hub.stats["reused_tokens"] == 148
+    _feed(P, st, x, out, 148, [52])
+    hub.close("b", lambda a, b: toks[a:b])
+    assert hub.kept.rows() == 200
+    with pytest.raises(RuntimeError):                               # deeper than the kept rows
+        hub.open("y", 203, 202, toks)
+    hub.open("c", 10, 0, [1] * 10)                                  # a cold start frees the kept context
+    assert hub.kept is None and hub.reqs["c"].layers[1].n == 0
+    hub.close("c")                                                  # nothing computed: nothing kept
+    assert hub.kept is None

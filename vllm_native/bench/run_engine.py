@@ -11,6 +11,9 @@ Phases (each is wrapped: a failure is recorded and the next phase runs):
   gen       greedy continuation of that prompt, --gen-new tokens with logprobs
   long      per length in --long: time of a 1-token request (prefill + 1 step), of a 129-token request, decode
             tok/s from the difference
+  reuse     (--prefix-caching, --max-num-seqs 1; hfa: HFA_REUSE=1) per length in --long: a follow-up request (the
+            prompt + its greedy continuation + a new turn) continued from the previous request's context against
+            the same request run cold: time of a 1-token request, greedy tokens and logprobs
   ts        (HFA_TWO_STAGE=1) per length in --long: the native two-stage lists of the last prefill chunk against
             the research implementation on the same inputs
 """
@@ -46,6 +49,7 @@ ap.add_argument("--phase-modes", default="", help="hfa: mode of the break per ph
 ap.add_argument("--variants", default="", help="hfa, long phase: extra decode runs, e.g. sort=0,topk=coop,sort=0+topk=coop")
 ap.add_argument("--timing", action="store_true", help="hfa: time the breaks of one extra chat run (synchronises)")
 ap.add_argument("--book", default=None)
+ap.add_argument("--prefix-caching", action="store_true", help="vLLM's prefix caching on (hfa: with HFA_REUSE=1)")
 ap.add_argument("--engine-kwargs", default="", help='JSON of extra vllm.LLM arguments, e.g. {"cpu_offload_gb": 50, '
                 '"cpu_offload_params": ["experts"], "engram_config": {"disk_offload": true}}')
 args = ap.parse_args()
@@ -87,7 +91,7 @@ def save():
 
 snap = args.model or sorted(glob.glob(os.path.expanduser(
     "~/.cache/huggingface/hub/models--nvidia--Qwen3.8-Flash-Next-NVFP4/snapshots/*")))[-1]
-kw = dict(model=snap, max_num_seqs=args.max_num_seqs, max_model_len=need_len, seed=0, enable_prefix_caching=False)
+kw = dict(model=snap, max_num_seqs=args.max_num_seqs, max_model_len=need_len, seed=0, enable_prefix_caching=args.prefix_caching)
 if args.impl == "plugin":                       # as vllm_plugin/tests/smoke_vllm_real.py
     import hybrid_fa_vllm
 
@@ -613,6 +617,78 @@ def _pair():
         res["pair"][f"{k}_vs_{ks[0]}"] = c
         print(f"pair {k} vs {ks[0]}: {json.dumps(c)}", flush=True)
     set_kernels("ptx" if hub.ptx is not None else "nv", "nv")
+
+
+@phase("reuse")
+def _reuse():
+    """Context reuse between requests.  Per length n in --long, P = n book tokens:
+         a        P, 64 new tokens                          cold (the first request of this context)
+         b        P + continuation of a + a new turn        continues from the context of a
+         a again  P, 1 token                                the kept context of b rewound to the end of P
+         b, 1 token                                         time to the first token, reused
+         b, 1 token, skip_reading_prefix_cache              time to the first token, cold
+         b cold, 129 tokens (twice up to 200000 tokens)     the reference outputs, and cold against cold
+         b, 1 token                                         the same prompt again
+    `start`: the token the request started at (hfa: Hub.stats["last_start"])."""
+    import resource
+
+    new, turn_n = int(os.environ.get("BENCH_REUSE_NEW", "64")), int(os.environ.get("BENCH_REUSE_TURN", "256"))
+    res["reuse"] = {}
+
+    def cold(k, **kw_):
+        return SamplingParams(max_tokens=k, temperature=0.0, ignore_eos=True, skip_reading_prefix_cache=True, **kw_)
+
+    def run(r, tag, prompt, params):
+        out, t = timed([{"prompt_token_ids": prompt}], params)
+        e = r[tag] = {"s": t, "prompt_tokens": len(prompt)}
+        if hub is not None:
+            e["start"] = hub.stats.get("last_start")
+            d = hub.describe()
+            e["kept"] = d.get("reuse")
+            e["live_requests"] = d["live_requests"]
+        e["gpu_alloc_gb"] = torch.cuda.memory_allocated() / 2 ** 30
+        e["host_rss_peak_gb"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2 ** 20
+        o = out[0].outputs[0]
+        if o.logprobs:
+            e["ids"], e["rows"] = list(o.token_ids), lp_rows(o.logprobs, list(o.token_ids))
+        print(f"reuse {len(prompt)} {tag}: {t:.3f}s start {e.get('start')}", flush=True)
+        return list(o.token_ids)
+
+    for n in long_lens:
+        r = res["reuse"][n] = {}
+        try:
+            P = book_tokens(n)
+            turn = (chat_ids + book_tokens(turn_n + 4000)[-turn_n:])[:turn_n]
+            out_a = run(r, "a_cold", P, sp(new, logprobs=1))
+            B = P + out_a + turn
+            run(r, "b_reuse", B, sp(129, logprobs=1))
+            run(r, "a_again_t1", P, sp(1))
+            run(r, "b_reuse_t1", B, sp(1))
+            run(r, "b_cold_t1", B, cold(1))
+            run(r, "b_cold", B, cold(129, logprobs=1))
+            if n <= 200000:
+                run(r, "b_cold2", B, cold(129, logprobs=1))
+            run(r, "b_repeat_t1", B, sp(1))
+            r["reuse_vs_cold"] = _cmp_rows(r["b_reuse"], r["b_cold"])
+            if "b_cold2" in r:
+                r["cold_vs_cold"] = _cmp_rows(r["b_cold2"], r["b_cold"])
+            r["summary"] = {"ttft_cold_s": r["b_cold_t1"]["s"], "ttft_reuse_s": r["b_reuse_t1"]["s"],
+                            "ttft_repeat_s": r["b_repeat_t1"]["s"], "start_reuse": r["b_reuse_t1"].get("start"),
+                            "prompt_tokens": len(B), "reuse_vs_cold": r["reuse_vs_cold"], "cold_vs_cold": r.get("cold_vs_cold")}
+        except Exception:  # noqa: BLE001
+            r["error"] = traceback.format_exc()
+            print(r["error"], flush=True)
+        try:
+            core = llm.llm_engine.engine_core.engine_core
+            r["sched"] = dict(getattr(core.scheduler, "hfa_stats", {}))
+            cc = core.vllm_config.cache_config
+            r["vllm_cache"] = {"block_size": cc.block_size, "mamba_block_size": cc.mamba_block_size,
+                               "mamba_cache_mode": cc.mamba_cache_mode, "num_gpu_blocks": cc.num_gpu_blocks,
+                               "retention": cc.prefix_cache_retention_interval}
+        except Exception as e:  # noqa: BLE001
+            r["sched"] = repr(e)
+        save()
+        print(f"reuse {n}: " + json.dumps({k: v for k, v in r.items() if k in ("summary", "sched", "vllm_cache")}), flush=True)
 
 
 save()

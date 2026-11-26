@@ -22,6 +22,6 @@ for spec in "$@"; do
   fi
   env $ENVS $PY -u bench/run_engine.py --impl $IMPL --out runs/$NAME.json $ARGS > runs/$NAME.log 2>&1
   echo "exit $?"
-  grep -E "^chat\[|^plp|^gen|^long|^self|^dec |^pair |^ts |^   long-phase|^   step detail|^PHASE|break profile|weight substitution|Graph capturing|Error|^done" runs/$NAME.log | cut -c1-1600 | tail -60
+  grep -E "^chat\[|^plp|^gen|^long|^reuse|^self|^dec |^pair |^ts |^   long-phase|^   step detail|^PHASE|break profile|weight substitution|Graph capturing|Error|^done" runs/$NAME.log | cut -c1-1600 | tail -60
   grep -B2 -A12 -m1 "Traceback" runs/$NAME.log | cut -c1-300 | tail -30
 done
