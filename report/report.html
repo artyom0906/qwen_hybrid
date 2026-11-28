@@ -1,5 +1,9 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hybrid Flash-Next Report</title>
-<meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
 <style>
 /* layout: single reading column (max 860px), sticky-free; tables scroll inside their own wrappers */
@@ -52,10 +56,11 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .bars .v { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 0.86rem; }
 @media (max-width: 560px) { nav ol { columns: 1; } .bars { grid-template-columns: minmax(0, 1fr) 4.5rem; } .bars .track { grid-column: 1 / -1; order: 3; } h1 { font-size: 1.6rem; } }
 </style>
-
+</head>
+<body>
 <main>
 <header>
-  <p class="meta">Technical report · status as of 24 November 2026 · project <span class="mono">hybrid_fa</span></p>
+  <p class="meta">Technical report · status as of 26 November 2026 · project <span class="mono">hybrid_fa</span></p>
   <h1>Hybrid sparse attention for Qwen3.8-Flash-Next at 500k–1M tokens</h1>
 </header>
 
@@ -263,7 +268,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   <li><strong>The graph cut costs about 0.5 ms per token.</strong> Most of the early loss came from small torch operations, replaced by a handful of CUDA kernels compiled at start.</li>
   <li><strong>Correctness.</strong> On a small unquantised model, greedy output is identical across transformers, stock vLLM and ours; mean |Δ logprob| is 0.0005. On the real model, ours against stock sits at the noise floor: stock vLLM differs from itself between runs by the same amount once block selection is active.</li>
   <li><strong>Host tier.</strong> Bitwise equal to the all-on-device path up to 524 288. Device memory for the cache falls from 15.9 to 4.4 GB at 524 288, for about 20% of decode speed.</li>
-  <li><strong>Not ported from the plugin:</strong> context reuse between requests, rewind marks, disk snapshots. vLLM's prefix caching must be off. Batches above one request work but are not tuned.</li>
+  <li><strong>Not ported from the plugin:</strong> rewind marks and disk snapshots; context reuse between requests was added later (section 11). vLLM's prefix caching must be off unless <code>HFA_REUSE=1</code> is set. Batches above one request work but are not tuned.</li>
 </ul>
 
 <h2 id="ws">10. Workstation: host-RAM tier and server</h2>
@@ -309,9 +314,9 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 <h2 id="open">12. Open issues</h2>
 <ul>
-  <li>Native vLLM on the 5090: one card has no headroom at 524 288; the two-card layout has run through the benchmark script only, and its long-context decode speed is an estimate.</li>
+  <li>Native vLLM on the 5090: one card has no headroom at 524 288; the two-card layout has run through the HTTP server at 107 000 tokens of context and through the benchmark script at 524 288 and 1 040 000; its decode speed without context reuse at the long lengths is an estimate.</li>
   <li>The fused expert kernel and the expert cache are not integrated into the plugin, which is why it stays at 9 tok/s.</li>
-  <li>Context reuse in the native integration covers one sequence on one card; rewind marks and disk snapshots are not ported. The expert cache with context reuse has run through the HTTP server at 107 000 tokens of context; 524 288 and 1 040 000 were run through the benchmark script only.</li>
+  <li>Context reuse in the native integration keeps one context and serves one sequence at a time, and in the two-card layout it is behind an experimental switch; rewind marks and disk snapshots are not ported. The expert cache with context reuse has run through the HTTP server at 107 000 tokens of context; 524 288 and 1 040 000 were run through the benchmark script only.</li>
   <li>Two-stage selection is in native prefill only, off by default; decode steps and the plugin use exact selection.</li>
   <li>About 0.5 points of general-benchmark loss from the fine-tuning are not recovered.</li>
   <li>The end-of-turn failure of the original model on some long code contexts remains.</li>
@@ -333,3 +338,5 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 <tr><td><code>report/</code></td><td>This page and the PDF report of 19 November</td></tr>
 </table></div>
 </main>
+</body>
+</html>

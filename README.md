@@ -2,7 +2,7 @@
 
 Hybrid sparse-attention replacement, custom Blackwell CUDA/PTX kernels (`sm_100` / `sm_120`), length-extension fine-tuning, and a native vLLM integration for serving Qwen3.8-Flash-Next at 512k–1M context with host-RAM KV tiering.
 
-Status as of 24 November 2026. All numbers are measured on one B200 (180 GB) unless stated otherwise.
+Status as of 26 November 2026. All numbers are measured on one B200 (180 GB) unless stated otherwise.
 
 - **Technical report:** [`report/report.html`](report/report.html)
 - **Checkpoints** (distilled hybrid layer, tail fine-tuning, coarse key): https://huggingface.co/Artem0906/Qwen3.8-Flash-Next-hybrid-attention. The repository's `runs/` paths below refer to these files.
@@ -129,7 +129,7 @@ PTX forward for B200 (picked automatically by `HFA_KERNEL=auto` once built):
 vllm_native/ptx/build.sh
 ```
 
-Native integration switches (`HFA_MODE`, `HFA_KERNEL`, `HFA_RAW_TIER`, `HFA_MAX_POS`, ...) are documented at the top of `vllm_native/hfa_native/hub.py`. vLLM's prefix caching must be off (`--no-enable-prefix-caching`).
+Native integration switches (`HFA_MODE`, `HFA_KERNEL`, `HFA_RAW_TIER`, `HFA_MAX_POS`, ...) are documented at the top of `vllm_native/hfa_native/hub.py`. vLLM's prefix caching must be off (`--no-enable-prefix-caching`) unless `HFA_REUSE=1` is set, which needs it on.
 
 ## Layout
 

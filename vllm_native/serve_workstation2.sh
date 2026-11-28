@@ -26,11 +26,11 @@ export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1} HF_HUB_OFFLINE=1 HFA_RO
 export VLLM_ALLOW_LONG_MAX_MODEL_LEN=1          # the checkpoint's config says 262144 positions
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export HFA_MODE=ours HFA_KERNEL=sm120 HFA_RAW_TIER=host HFA_RAW_WINDOW=4096 HFA_MAX_POS=1048576 HFA_SELECT_GB=1 HFA_PIN_ARENA=1
-export HFA_STUDENT_CKPT=$ROOT/runs/distill/lat384_131k/ckpt.pt HFA_FT_CKPT=$ROOT/runs/ft/run0/ckpt.pt
+export HFA_STUDENT_CKPT=${HFA_STUDENT_CKPT:-$ROOT/runs/distill/lat384_131k/ckpt.pt} HFA_FT_CKPT=${HFA_FT_CKPT:-$ROOT/runs/ft/run0/ckpt.pt}
 export HFA_ALLOW_PP=1 VLLM_PP_LAYER_PARTITION=$L0,$((48 - L0)) HFA_OFFLOAD_GB_BY_RANK=${OFFLOAD_GB:-46},0
 export HFA_EXPERT_CACHE=${CACHE:-128} HFA_REUSE=1
 if [ "${TWO_STAGE:-0}" = 1 ]; then
-    export HFA_TWO_STAGE=1 HFA_COARSE_CKPT=$ROOT/runs/coarse/c2_524k/ckpt.pt
+    export HFA_TWO_STAGE=1 HFA_COARSE_CKPT=${HFA_COARSE_CKPT:-$ROOT/runs/coarse/c2_524k/ckpt.pt}
 fi
 
 exec "$ROOT/vllm_plugin/.venv/bin/python" "$HERE/serve.py" "$SNAP" --served-model-name hybrid-flash-next \
